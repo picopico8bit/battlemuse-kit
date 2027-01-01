@@ -1,0 +1,764 @@
+@import "tailwindcss";
+@import "tailwindcss-safe-area";
+
+/* フォントは同梱せず、端末のゴシック系フォントを使う。 */
+
+@theme {
+  --text-xs: 12px;
+  --text-xs--line-height: 16px;
+  --text-sm: 14px;
+  --text-sm--line-height: 20px;
+  --text-base: 16px;
+  --text-base--line-height: 24px;
+  --text-lg: 18px;
+  --text-lg--line-height: 28px;
+  --text-xl: 20px;
+  --text-xl--line-height: 28px;
+  --text-2xl: 24px;
+  --text-2xl--line-height: 32px;
+  --text-3xl: 30px;
+  --text-3xl--line-height: 36px;
+  --text-4xl: 36px;
+  --text-4xl--line-height: 40px;
+  --text-5xl: 48px;
+  --text-5xl--line-height: 52px;
+}
+
+:root {
+  color-scheme: dark;
+  --bg: #171008;
+  --surface: #241407;
+  --text: #fff8ea;
+  --dim: #cbb28a;
+  --border: #6b4a26;
+  --accent: #f5b93f;
+  --on-accent: #1a1400;
+  --blue: #2563eb;
+  --blue-bright: #60a5fa;
+  --red: #e11d48;
+  --red-bright: #fb7185;
+  --radius: 14px;
+  --space-surface: var(--surface);
+  --space-surface-alt: var(--surface);
+  --space-muted: var(--dim);
+  --space-border: var(--border);
+  --space-accent: var(--accent);
+}
+
+@layer base {
+  button, [role="button"], select, summary, input:not([type="checkbox"], [type="radio"]) {
+    min-height: 2.25rem;
+  }
+  body {
+    font-family: "Hiragino Kaku Gothic ProN", "Hiragino Sans", "Noto Sans JP", system-ui, sans-serif;
+    font-synthesis: none;
+    background: var(--bg);
+    color: var(--text);
+  }
+}
+
+.poster {
+  font-weight: 900;
+  font-style: italic;
+  letter-spacing: -0.01em;
+}
+
+/* --- ボクサーの動き --- */
+@keyframes bob {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-4px); }
+}
+@keyframes punch-blue {
+  0% { transform: translateX(0) scale(1); }
+  35% { transform: translateX(46px) rotate(4deg) scale(1.07); }
+  100% { transform: translateX(0) scale(1); }
+}
+@keyframes punch-red {
+  0% { transform: translateX(0) scale(1); }
+  35% { transform: translateX(-46px) rotate(-4deg) scale(1.07); }
+  100% { transform: translateX(0) scale(1); }
+}
+@keyframes win-bounce {
+  0%, 100% { transform: translateY(0) rotate(-2deg); }
+  50% { transform: translateY(-14px) rotate(2deg); }
+}
+@keyframes hit-flash {
+  0% { opacity: 0.85; }
+  100% { opacity: 0; }
+}
+@keyframes guard-shrink {
+  0%, 100% { transform: scale(0.94); }
+  50% { transform: scale(0.9); }
+}
+@keyframes recoil-blue {
+  0% { transform: translateX(0); }
+  30% { transform: translateX(-14px) rotate(-5deg); }
+  60% { transform: translateX(4px); }
+  100% { transform: translateX(0); }
+}
+@keyframes recoil-red {
+  0% { transform: translateX(0); }
+  30% { transform: translateX(14px) rotate(5deg); }
+  60% { transform: translateX(-4px); }
+  100% { transform: translateX(0); }
+}
+@keyframes fall-blue {
+  0% { transform: rotate(0); transform-origin: 50% 95%; }
+  100% { transform: rotate(-72deg) translateY(6px); transform-origin: 50% 95%; }
+}
+@keyframes fall-red {
+  0% { transform: rotate(0); transform-origin: 50% 95%; }
+  100% { transform: rotate(72deg) translateY(6px); transform-origin: 50% 95%; }
+}
+@keyframes aura-pulse {
+  0%, 100% { opacity: 0.25; transform: scale(1); }
+  50% { opacity: 0.7; transform: scale(1.12); }
+}
+@keyframes vs-pop {
+  0% { transform: scale(0.6) rotate(-8deg); opacity: 0; }
+  60% { transform: scale(1.15) rotate(-4deg); opacity: 1; }
+  100% { transform: scale(1) rotate(-4deg); opacity: 1; }
+}
+@keyframes blink-soft {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.35; }
+}
+@keyframes log-in {
+  from { opacity: 0; transform: translateY(4px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+/* --- リアルタイムの常時モーション（間合い・牽制・ステップ） --- */
+@keyframes approach-blue {
+  0%, 100% { transform: translateX(-6px); }
+  45% { transform: translateX(24px); }
+  70% { transform: translateX(10px); }
+}
+@keyframes approach-red {
+  0%, 100% { transform: translateX(6px); }
+  40% { transform: translateX(-24px); }
+  75% { transform: translateX(-8px); }
+}
+@keyframes feint-blue {
+  0%, 58%, 78%, 100% { transform: translateX(0) rotate(0); }
+  66% { transform: translateX(15px) rotate(3deg); }
+  71% { transform: translateX(4px) rotate(0); }
+}
+@keyframes feint-red {
+  0%, 52%, 74%, 100% { transform: translateX(0) rotate(0); }
+  60% { transform: translateX(-15px) rotate(-3deg); }
+  66% { transform: translateX(-4px) rotate(0); }
+}
+@keyframes bubble-pop {
+  0% { opacity: 0; transform: translateY(6px) scale(0.85); }
+  12% { opacity: 1; transform: translateY(0) scale(1.04); }
+  20%, 88% { opacity: 1; transform: translateY(0) scale(1); }
+  100% { opacity: 0; transform: translateY(-4px) scale(0.97); }
+}
+@keyframes telop-in {
+  from { opacity: 0; transform: translateX(18px); }
+  to { opacity: 1; transform: translateX(0); }
+}
+@keyframes damage-float {
+  0% { opacity: 0; transform: translateY(8px) scale(0.8); }
+  20% { opacity: 1; transform: translateY(0) scale(1.15); }
+  100% { opacity: 0; transform: translateY(-26px) scale(1); }
+}
+/* 横揺れだと両選手がそろって滑って見えるため、衝撃は縦の小さな沈みだけ */
+@keyframes ring-shake {
+  0%, 100% { transform: translate(0, 0); }
+  25% { transform: translate(0, 2px); }
+  55% { transform: translate(0, -1px); }
+  80% { transform: translate(0, 1px); }
+}
+@keyframes count-pop {
+  0% { transform: scale(1.7); opacity: 0.4; }
+  100% { transform: scale(1); opacity: 1; }
+}
+@keyframes ko-stamp {
+  0% { transform: scale(2.6) rotate(-14deg); opacity: 0; }
+  55% { transform: scale(0.94) rotate(-8deg); opacity: 1; }
+  75% { transform: scale(1.05) rotate(-8deg); }
+  100% { transform: scale(1) rotate(-8deg); opacity: 1; }
+}
+@keyframes timer-danger {
+  0%, 100% { transform: scale(1); }
+  50% { transform: scale(1.09); }
+}
+@keyframes crowd-wave {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-2px); }
+}
+/* clip-pathで切り取った形に沿うよう、発光はdrop-shadowで出す */
+@keyframes mic-pulse {
+  0%, 100% { filter: drop-shadow(0 4px 0 #8a6414) drop-shadow(0 0 2px rgba(255, 210, 62, 0.9)); }
+  50% { filter: drop-shadow(0 4px 0 #8a6414) drop-shadow(0 0 12px rgba(255, 176, 32, 0.85)); }
+}
+
+.ring-live {
+  --approach-blue-dur: 2.7s;
+  --approach-red-dur: 3.2s;
+  --feint-blue-dur: 4.3s;
+  --feint-red-dur: 5.1s;
+  --bob-dur: 1.1s;
+  transition: filter 0.35s ease;
+}
+.ring-live.slowmo {
+  --approach-blue-dur: 6s;
+  --approach-red-dur: 7.1s;
+  --feint-blue-dur: 9.6s;
+  --feint-red-dur: 11.3s;
+  --bob-dur: 2.4s;
+  filter: saturate(0.72) contrast(1.08) brightness(1.06);
+}
+.approach-blue { animation: approach-blue var(--approach-blue-dur) ease-in-out infinite; will-change: transform; }
+.approach-red { animation: approach-red var(--approach-red-dur) ease-in-out infinite; will-change: transform; }
+.feint-blue { animation: feint-blue var(--feint-blue-dur) ease-in-out infinite; will-change: transform; }
+.feint-red { animation: feint-red var(--feint-red-dur) ease-in-out infinite 0.9s; will-change: transform; }
+.speech-bubble { animation: bubble-pop 3.2s ease-out forwards; }
+.telop-line { animation: telop-in 0.35s ease-out; }
+.damage-float { animation: damage-float 1.4s ease-out forwards; }
+.ring-shake { animation: ring-shake 0.4s ease-out; }
+.count-pop { animation: count-pop 0.18s ease-out; }
+.ko-stamp { animation: ko-stamp 0.55s ease-out forwards; }
+.timer-danger { animation: timer-danger 0.5s ease-in-out infinite; }
+.crowd-wave { animation: crowd-wave 0.6s ease-in-out infinite; }
+.mic-live { animation: mic-pulse 1.1s ease-in-out infinite; }
+.gauge-fill { transition: width 0.6s ease; }
+
+.boxer-idle { animation: bob var(--bob-dur, 1.1s) ease-in-out infinite; }
+.boxer-punch-blue { animation: punch-blue 0.55s ease-out; }
+.boxer-punch-red { animation: punch-red 0.55s ease-out; }
+.boxer-hit-blue { animation: recoil-blue 0.55s ease-out; }
+.boxer-hit-red { animation: recoil-red 0.55s ease-out; }
+.boxer-down-blue { animation: fall-blue 0.7s ease-in forwards; }
+.boxer-down-red { animation: fall-red 0.7s ease-in forwards; }
+.boxer-win { animation: win-bounce 0.7s ease-in-out infinite; }
+.boxer-guard { animation: guard-shrink 0.9s ease-in-out infinite; }
+.hit-flash { animation: hit-flash 0.55s ease-out forwards; }
+.avatar-down { filter: grayscale(0.9) brightness(0.75); }
+.aura { animation: aura-pulse 0.9s ease-in-out infinite; }
+.vs-badge { animation: vs-pop 0.5s ease-out; }
+.waiting-dot { animation: blink-soft 1.2s ease-in-out infinite; }
+.log-line { animation: log-in 0.25s ease-out; }
+
+@media (prefers-reduced-motion: reduce) {
+  .boxer-idle, .aura, .waiting-dot, .boxer-win, .boxer-guard,
+  .approach-blue, .approach-red, .feint-blue, .feint-red,
+  .timer-danger, .crowd-wave, .mic-live { animation: none; }
+}
+
+/* ===== アーケード風システム ===== */
+:root {
+  --bg: #171008;
+  --surface: #241407;
+  --dim: #cbb28a;
+  --border: #6b4a26;
+  --amber: #f5b93f;
+}
+.font-display {
+  font-family: "Hiragino Kaku Gothic ProN", "Hiragino Sans", "Noto Sans JP", system-ui, sans-serif;
+  font-weight: 400;
+  letter-spacing: 0.02em;
+}
+.arcade-bg {
+  background:
+    repeating-linear-gradient(0deg, rgba(255,240,210,0.03) 0 1px, transparent 1px 3px),
+    radial-gradient(120% 70% at 50% 0%, #33200e 0%, #171008 62%);
+}
+/* 枠は角を少し丸めて直角の硬さを和らげる（レトロ感は残す）。
+   ボタンだけは逆に、階段状のピクセル縁取り＋段差影でドット風にする。 */
+.arcade-panel {
+  border: 3px solid #6b4a26;
+  border-radius: 16px;
+  background: #241407;
+  box-shadow: 0 6px 0 #0d0602;
+}
+.arcade-window {
+  border: 3px solid #6b4a26;
+  border-radius: 12px;
+  background: #fff8ea;
+  color: #33240f;
+  box-shadow: 0 4px 0 #0d0602;
+}
+/* 階段状ピクセル縁取り: 角を4px刻みの段差で切り落とす */
+.arcade-btn, .arcade-btn-gold, .arcade-btn-sub {
+  clip-path: polygon(
+    8px 0, calc(100% - 8px) 0, calc(100% - 8px) 4px, calc(100% - 4px) 4px,
+    calc(100% - 4px) 8px, 100% 8px, 100% calc(100% - 8px),
+    calc(100% - 4px) calc(100% - 8px), calc(100% - 4px) calc(100% - 4px),
+    calc(100% - 8px) calc(100% - 4px), calc(100% - 8px) 100%, 8px 100%,
+    8px calc(100% - 4px), 4px calc(100% - 4px), 4px calc(100% - 8px),
+    0 calc(100% - 8px), 0 8px, 4px 8px, 4px 4px, 8px 4px
+  );
+  transition: background 60ms steps(2), color 60ms steps(2),
+    transform 60ms steps(2), filter 60ms steps(2);
+}
+.arcade-btn {
+  border: 3px solid #ffe1a0;
+  background: linear-gradient(180deg, #ffb03a, #f08a1d);
+  color: #3a1e02;
+  box-shadow: inset 0 3px 0 rgba(255,255,255,0.45), inset 0 -3px 0 rgba(122,67,5,0.45);
+  filter: drop-shadow(0 4px 0 #7a4305);
+}
+.arcade-btn:active:not(:disabled) {
+  background: #2b1c0e; color: #ffb03a;
+  transform: translateY(3px);
+  filter: drop-shadow(0 1px 0 #7a4305);
+}
+.arcade-btn-gold {
+  border: 3px solid #ffe1a0;
+  background: linear-gradient(180deg, #ffb03a, #f08a1d);
+  box-shadow: inset 0 3px 0 rgba(255,255,255,0.45), inset 0 -3px 0 rgba(122,82,0,0.45);
+  filter: drop-shadow(0 4px 0 #8a6414);
+}
+.arcade-btn-gold:active:not(:disabled) {
+  background: #000000; color: #ffb020;
+  transform: translateY(3px);
+  filter: drop-shadow(0 1px 0 #8a6414);
+}
+/* 「叫ぶ／伝える」は段差を大きくして主役らしく */
+.arcade-shout {
+  clip-path: polygon(
+    12px 0, calc(100% - 12px) 0, calc(100% - 12px) 4px, calc(100% - 8px) 4px,
+    calc(100% - 8px) 8px, calc(100% - 4px) 8px, calc(100% - 4px) 12px,
+    100% 12px, 100% calc(100% - 12px), calc(100% - 4px) calc(100% - 12px),
+    calc(100% - 4px) calc(100% - 8px), calc(100% - 8px) calc(100% - 8px),
+    calc(100% - 8px) calc(100% - 4px), calc(100% - 12px) calc(100% - 4px),
+    calc(100% - 12px) 100%, 12px 100%, 12px calc(100% - 4px),
+    8px calc(100% - 4px), 8px calc(100% - 8px), 4px calc(100% - 8px),
+    4px calc(100% - 12px), 0 calc(100% - 12px), 0 12px, 4px 12px,
+    4px 8px, 8px 8px, 8px 4px, 12px 4px
+  );
+  text-shadow: 2px 2px 0 rgba(255,255,255,0.35);
+}
+.arcade-shout:active:not(:disabled) { text-shadow: none; }
+.arcade-btn-sub {
+  border: 2px solid #6b4a26;
+  background: #2b1c0e;
+  color: #e8d5ae;
+  box-shadow: inset 0 3px 0 rgba(255,240,210,0.14), inset 0 -3px 0 rgba(0,0,0,0.25);
+  filter: drop-shadow(0 4px 0 #120a04);
+}
+.arcade-btn-sub:active:not(:disabled) {
+  background: #f5b93f; color: #3a2405;
+  transform: translateY(3px);
+  filter: drop-shadow(0 1px 0 #120a04);
+}
+.arcade-nameplate {
+  border: 1px solid #ffffff;
+  border-radius: 6px;
+  background: #c22418;
+  color: #fff;
+}
+.arcade-nameplate-blue { background: #274bdb; }
+.arcade-ring {
+  border: 3px solid #6b4a26;
+  border-radius: 14px;
+  box-shadow: 0 6px 0 #0d0602;
+  transition: border-color 0.45s ease, box-shadow 0.45s ease;
+}
+/* スローモーション中だけリングの枠が金色に発光する（入り・抜けは滑らかに） */
+.arcade-ring.slowmo-glow {
+  border-color: #ffd23e;
+  box-shadow:
+    0 0 0 2px rgba(255, 210, 62, 0.8),
+    0 0 20px 3px rgba(255, 176, 32, 0.55),
+    inset 0 0 0 2px rgba(255, 210, 62, 0.75),
+    inset 0 0 26px rgba(255, 176, 32, 0.28),
+    4px 4px 0 rgba(0, 0, 0, 0.5);
+}
+.arcade-ring::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 38;
+  pointer-events: none;
+  background: repeating-linear-gradient(0deg, rgba(0,0,0,0.06) 0 1px, transparent 1px 3px);
+}
+.arcade-num { font-family: ui-monospace, "Courier New", monospace; font-weight: 400; letter-spacing: 0.06em; }
+.arcade-timer {
+  border: 2px solid #8a8f98;
+  border-radius: 10px;
+  background: #0c0c10;
+}
+.arcade-segments {
+  background-image: repeating-linear-gradient(90deg, transparent 0 9px, rgba(0,0,0,0.38) 9px 11px);
+}
+.arcade-toggle {
+  border: 2px solid #6b4a26;
+  border-radius: 10px;
+  background: #2b1c0e;
+  color: #e8d5ae;
+  min-height: 0;
+}
+.arcade-toggle-on {
+  border-color: #ffe1a0;
+  background: #f5b93f;
+  color: #3a2405;
+}
+.arcade-input {
+  border: 3px solid #6b4a26;
+  border-radius: 12px;
+  background: #fff8ea;
+  color: #33240f;
+}
+.arcade-input:focus { outline: 2px solid #f5b93f; outline-offset: 1px; border-color: #f5b93f; }
+/* マイクは円の代わりに階段状のピクセル八角形。影も段差で落とす */
+.arcade-mic {
+  border: 3px solid #ffe1a0;
+  clip-path: polygon(
+    16px 0, calc(100% - 16px) 0, calc(100% - 16px) 4px, calc(100% - 8px) 4px,
+    calc(100% - 8px) 12px, calc(100% - 4px) 12px, calc(100% - 4px) 20px,
+    100% 20px, 100% calc(100% - 20px), calc(100% - 4px) calc(100% - 20px),
+    calc(100% - 4px) calc(100% - 12px), calc(100% - 8px) calc(100% - 12px),
+    calc(100% - 8px) calc(100% - 4px), calc(100% - 16px) calc(100% - 4px),
+    calc(100% - 16px) 100%, 16px 100%, 16px calc(100% - 4px),
+    8px calc(100% - 4px), 8px calc(100% - 12px), 4px calc(100% - 12px),
+    4px calc(100% - 20px), 0 calc(100% - 20px), 0 20px, 4px 20px,
+    4px 12px, 8px 12px, 8px 4px, 16px 4px
+  );
+  box-shadow: inset 0 4px 0 rgba(255,255,255,0.45), inset 0 -4px 0 rgba(122,82,0,0.40);
+  filter: drop-shadow(0 4px 0 #8a6414);
+  transition: transform 60ms steps(2), filter 60ms steps(2);
+}
+.arcade-mic:active:not(:disabled) {
+  transform: translateY(3px);
+  filter: drop-shadow(0 1px 0 #8a6414) brightness(1.12);
+}
+.pixel-sprite { image-rendering: crisp-edges; image-rendering: pixelated; }
+@keyframes sv-preparing-ring {
+  0%, 100% { filter: drop-shadow(0 4px 0 #8a6414) drop-shadow(0 0 2px rgba(255,176,32,0.7)); }
+  50% { filter: drop-shadow(0 4px 0 #8a6414) drop-shadow(0 0 10px rgba(255,176,32,0.45)); }
+}
+.mic-preparing { animation: sv-preparing-ring 1.1s ease-in-out infinite; }
+@keyframes sv-shout {
+  0% { transform: scale(0.92) rotate(-1.5deg); }
+  40% { transform: scale(1.04) rotate(0.5deg); }
+  100% { transform: scale(1) rotate(0deg); }
+}
+.shout-pop { animation: sv-shout 0.28s ease-out; }
+button:focus-visible, summary:focus-visible { outline: 2px solid #ffd23e; outline-offset: 2px; }
+/* clip-pathはoutlineも切り取るので、ドット風ボタンは金色の発光でフォーカスを示す */
+.arcade-btn:focus-visible, .arcade-btn-gold:focus-visible,
+.arcade-btn-sub:focus-visible, .arcade-mic:focus-visible {
+  outline: none;
+  filter: drop-shadow(0 4px 0 rgba(0,0,0,0.6)) drop-shadow(0 0 7px #ffd23e);
+}
+@media (prefers-reduced-motion: reduce) {
+  .mic-preparing, .shout-pop { animation: none; }
+}
+
+/* --- リング内スプライトのフットワーク --- */
+@keyframes sv-pixel-bob {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-3px); }
+}
+.pixel-bob { animation: sv-pixel-bob 0.9s steps(2, jump-none) infinite; }
+@keyframes sv-pixel-step {
+  0%, 100% { transform: translate(0, 0); }
+  50% { transform: translate(var(--bob-x, 3px), -4px); }
+}
+.pixel-bob-fast { animation: sv-pixel-step 0.42s steps(2, jump-none) infinite; }
+@keyframes sv-pixel-tired {
+  0%, 100% { transform: translateY(1px); }
+  50% { transform: translateY(3px); }
+}
+.pixel-bob-tired { animation: sv-pixel-tired 1.5s steps(2, jump-none) infinite; }
+.ring-fighter-pos { transition: left 0.38s linear; }
+.ring-fighter-pos.slowmo { transition: left 0.84s linear; }
+@keyframes impact-pop {
+  0% { transform: scale(0.4) rotate(-10deg); opacity: 0; }
+  35% { transform: scale(1.25) rotate(4deg); opacity: 1; }
+  100% { transform: scale(1) rotate(0deg); opacity: 0.9; }
+}
+.impact-pop { animation: impact-pop 0.32s ease-out; }
+@media (prefers-reduced-motion: reduce) {
+  .pixel-bob, .pixel-bob-fast, .pixel-bob-tired, .impact-pop { animation: none; }
+  .ring-fighter-pos { transition: none; }
+  .arcade-ring { transition: none; }
+}
+
+/* ===== 画面構成・配色・ボタン配置（ロビー／作戦会議／対戦／リザルト） ===== */
+.arcade-bg { background: #171008; }
+.arcade-panel {
+  border: 3px solid #6b4a26;
+  border-radius: 16px;
+  background: #241407;
+  box-shadow: 0 6px 0 #0d0602;
+}
+.arcade-window {
+  border: 3px solid #6b4a26;
+  border-radius: 12px;
+  background: #fff8ea;
+  color: #33240f;
+  box-shadow: none;
+}
+/* ボタンは丸み＋グラデーション＋段差影 */
+.arcade-btn, .arcade-btn-gold, .arcade-btn-sub, .arcade-shout, .arcade-mic {
+  clip-path: none;
+  transition: transform 60ms ease, box-shadow 60ms ease, background 60ms ease;
+}
+.arcade-btn, .arcade-btn-gold {
+  border: 3px solid #ffe1a0;
+  border-radius: 14px;
+  background: linear-gradient(180deg, #ffb03a, #f08a1d);
+  color: #3a1e02;
+  box-shadow: 0 4px 0 #7a4305;
+  filter: none;
+  text-shadow: none;
+}
+.arcade-btn:active:not(:disabled), .arcade-btn-gold:active:not(:disabled) {
+  background: linear-gradient(180deg, #ffb03a, #f08a1d);
+  color: #3a1e02;
+  transform: translateY(2px);
+  box-shadow: 0 2px 0 #7a4305;
+  filter: none;
+}
+.arcade-btn-sub {
+  border: 2px solid #6b4a26;
+  border-radius: 12px;
+  background: #2b1c0e;
+  color: #e8d5ae;
+  box-shadow: 0 3px 0 #120a04;
+  filter: none;
+}
+.arcade-btn-sub:active:not(:disabled) {
+  background: #2b1c0e;
+  color: #e8d5ae;
+  transform: translateY(2px);
+  box-shadow: 0 1px 0 #120a04;
+  filter: none;
+}
+.arcade-btn:focus-visible, .arcade-btn-gold:focus-visible,
+.arcade-btn-sub:focus-visible, .arcade-mic:focus-visible {
+  outline: 2px solid #ffd23e;
+  outline-offset: 2px;
+  filter: none;
+}
+/* マイクは青い角丸ボタン（聞き取り中は赤＋金リング） */
+.arcade-mic {
+  border: 3px solid #ffe1a0;
+  border-radius: 14px;
+  background: #2b6fd4;
+  box-shadow: 0 4px 0 #0d2c5c;
+  filter: none;
+}
+.arcade-mic:active:not(:disabled) {
+  transform: translateY(2px);
+  box-shadow: 0 2px 0 #0d2c5c;
+  filter: none;
+}
+.mic-live {
+  animation: none;
+  background: #d43a2b !important;
+  box-shadow: 0 0 0 3px #ffd75e, 0 4px 0 #5c0d02;
+}
+.mic-preparing {
+  animation: none;
+  box-shadow: 0 0 0 3px rgba(255, 215, 94, 0.55), 0 4px 0 #0d2c5c;
+}
+.arcade-input {
+  border: 3px solid #6b4a26;
+  border-radius: 12px;
+  background: #fff8ea;
+  color: #33240f;
+}
+.arcade-toggle {
+  border: 2px solid #6b4a26;
+  border-radius: 10px;
+  background: #2b1c0e;
+  color: #e8d5ae;
+  box-shadow: 0 3px 0 #120a04;
+}
+.arcade-toggle-on {
+  border-color: #ffe1a0;
+  background: #f5b93f;
+  color: #3a2405;
+}
+.arcade-ring {
+  border: 3px solid #6b4a26;
+  border-radius: 14px;
+  box-shadow: 0 6px 0 #0d0602;
+}
+.arcade-ring.slowmo-glow {
+  border-color: #6b4a26;
+  box-shadow: 0 0 0 3px #f5b93f, 0 0 26px rgba(245, 185, 63, 0.75);
+}
+.arcade-ring::after { content: none; }
+.arcade-timer {
+  border: 2px solid #8a8f98;
+  border-radius: 10px;
+  background: #0c0c10;
+}
+
+/* ロビー・作戦・リザルト */
+.proto-title {
+  font-size: 30px; text-align: center; line-height: 1.25;
+  color: #ffd75e; text-shadow: 3px 3px 0 #7a4305; margin: 4px 0 2px;
+}
+.proto-subtitle { text-align: center; font-size: 13px; color: #e8d5ae; margin: 0 0 12px; }
+.fighter-card {
+  flex: 1; border-radius: 14px; padding: 10px 6px 8px; text-align: center;
+  border: 3px solid rgba(255, 255, 255, 0.55); min-width: 0;
+}
+.fighter-card.blue { background: linear-gradient(180deg, #2b6fd4, #174a96); }
+.fighter-card.red { background: linear-gradient(180deg, #d43a2b, #96200f); }
+.fighter-card .nm { font-size: 19px; text-shadow: 2px 2px 0 rgba(0,0,0,0.45); }
+.fighter-card .ds { font-size: 11px; opacity: 0.9; }
+.vsmark { align-self: center; font-size: 26px; color: #ffd75e; text-shadow: 2px 2px 0 #7a4305; }
+.crowdnote {
+  display: flex; align-items: center; gap: 8px; justify-content: center;
+  margin-top: 12px; font-size: 12px; color: #e8d5ae; text-align: center;
+}
+.proto-textarea {
+  width: 100%; background: #fff8ea; color: #33240f; border: 3px solid #6b4a26;
+  border-radius: 12px; font-family: inherit; font-size: 16px; padding: 10px;
+  min-height: 76px; resize: vertical; outline: none;
+}
+.proto-textarea:focus { outline: 2px solid #f5b93f; outline-offset: 1px; border-color: #f5b93f; }
+.resultwin {
+  text-align: center; font-size: 34px; color: #ffd75e;
+  text-shadow: 3px 3px 0 #7a4305; margin: 6px 0 2px; line-height: 1.2;
+}
+.resultsub { text-align: center; font-size: 14px; color: #e8d5ae; margin: 0 0 10px; }
+
+/* --- 必殺技カットイン --- */
+@keyframes cutin-bg {
+  0% { opacity: 0; }
+  12% { opacity: 1; }
+  82% { opacity: 1; }
+  100% { opacity: 0; }
+}
+@keyframes cutin-slide-blue {
+  0% { transform: translateX(-46%) skewX(-6deg); opacity: 0; }
+  18% { transform: translateX(0) skewX(-6deg); opacity: 1; }
+  82% { transform: translateX(0) skewX(-6deg); opacity: 1; }
+  100% { transform: translateX(18%) skewX(-6deg); opacity: 0; }
+}
+@keyframes cutin-slide-red {
+  0% { transform: translateX(46%) skewX(6deg); opacity: 0; }
+  18% { transform: translateX(0) skewX(6deg); opacity: 1; }
+  82% { transform: translateX(0) skewX(6deg); opacity: 1; }
+  100% { transform: translateX(-18%) skewX(6deg); opacity: 0; }
+}
+@keyframes cutin-name {
+  0% { transform: scale(1.35) rotate(-3deg); opacity: 0; }
+  22% { transform: scale(1) rotate(-3deg); opacity: 1; }
+  82% { transform: scale(1.04) rotate(-3deg); opacity: 1; }
+  100% { transform: scale(1.1) rotate(-3deg); opacity: 0; }
+}
+@keyframes cutin-lines {
+  from { background-position: 0 0; }
+  to { background-position: -220px 0; }
+}
+.cutin-bg { animation: cutin-bg 1.45s ease-out forwards; }
+.cutin-fighter-blue { animation: cutin-slide-blue 1.45s ease-out forwards; }
+.cutin-fighter-red { animation: cutin-slide-red 1.45s ease-out forwards; }
+.cutin-name { animation: cutin-name 1.45s ease-out forwards; }
+.cutin-lines {
+  background-image: repeating-linear-gradient(
+    100deg, rgba(255,255,255,0.22) 0 3px, transparent 3px 26px
+  );
+  animation: cutin-lines 0.5s linear infinite;
+}
+@keyframes meter-full-glow {
+  0%, 100% { box-shadow: 0 0 6px 1px rgba(255, 210, 62, 0.75); }
+  50% { box-shadow: 0 0 16px 4px rgba(255, 210, 62, 1); }
+}
+.meter-full { animation: meter-full-glow 0.7s ease-in-out infinite; }
+@keyframes special-btn-glow {
+  0%, 100% { box-shadow: 0 4px 0 #7a4305, 0 0 8px 2px rgba(255, 210, 62, 0.8); }
+  50% { box-shadow: 0 4px 0 #7a4305, 0 0 20px 6px rgba(255, 210, 62, 1); }
+}
+.special-btn-ready { animation: special-btn-glow 0.7s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) {
+  .cutin-lines, .meter-full, .special-btn-ready { animation: none; }
+}
+
+/* --- リザルトの勝者／敗者（しょんぼり） --- */
+@keyframes sweat-drop {
+  0% { transform: translateY(0) scale(0.7); opacity: 0; }
+  25% { opacity: 1; }
+  100% { transform: translateY(14px) scale(1); opacity: 0; }
+}
+.sweat-drop {
+  position: absolute;
+  width: 7px;
+  height: 10px;
+  background: #7fd4e8;
+  border-radius: 50% 50% 60% 60% / 70% 70% 40% 40%;
+  clip-path: polygon(50% 0, 100% 55%, 85% 100%, 15% 100%, 0 55%);
+  animation: sweat-drop 1.4s ease-in infinite;
+  pointer-events: none;
+}
+@keyframes loser-sag {
+  0%, 100% { transform: translateY(5px) rotate(2deg); }
+  50% { transform: translateY(8px) rotate(2.5deg); }
+}
+.loser-sag { animation: loser-sag 2.2s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) {
+  .sweat-drop, .loser-sag { animation: none; }
+}
+
+/* --- 必殺技カットイン（画面中央の帯＋上下の電撃ライン） --- */
+@keyframes cutin-dim {
+  0% { opacity: 0; }
+  10% { opacity: 1; }
+  85% { opacity: 1; }
+  100% { opacity: 0; }
+}
+@keyframes cutin-band {
+  0% { transform: translate(-104%, -50%); }
+  16% { transform: translate(0, -50%); }
+  84% { transform: translate(0, -50%); }
+  100% { transform: translate(104%, -50%); }
+}
+@keyframes cutin-electric {
+  0% { stroke-dashoffset: 0; opacity: 1; }
+  50% { opacity: 0.55; }
+  100% { stroke-dashoffset: -46; opacity: 1; }
+}
+.cutin-dim { animation: cutin-dim 1.25s ease-out forwards; }
+.cutin-band { animation: cutin-band 1.25s cubic-bezier(0.22, 0.9, 0.3, 1) forwards; }
+.cutin-electric {
+  stroke-dasharray: 26 20;
+  animation: cutin-electric 0.32s linear infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .cutin-electric { animation: none; }
+}
+
+/* --- 本人のセリフ／指示が届いた反応（返事ウィンドウ・吹き出し） --- */
+.reply-real {
+  border-color: #f5b93f;
+  background: linear-gradient(180deg, #fff3cf, #ffe9a8);
+  box-shadow: 0 0 0 2px rgba(245, 185, 63, 0.65), 0 0 18px rgba(245, 185, 63, 0.55), 0 4px 0 #0d0602;
+}
+.reply-ack {
+  border-color: #2b6fd4;
+  background: linear-gradient(180deg, #eaf3ff, #d7e9ff);
+}
+.real-bubble {
+  box-shadow: 0 0 0 2px rgba(255, 215, 94, 0.8), 0 0 16px rgba(245, 185, 63, 0.75), 0 4px 0 rgba(0, 0, 0, 0.45);
+}
+@keyframes face-nod {
+  0%, 100% { transform: translateY(0) rotate(0deg); }
+  30% { transform: translateY(3px) rotate(2deg); }
+  60% { transform: translateY(0) rotate(0deg); }
+}
+.face-nod { animation: face-nod 0.55s ease-in-out 3; }
+@keyframes face-pop {
+  0% { transform: scale(0.8); }
+  55% { transform: scale(1.18); }
+  100% { transform: scale(1); }
+}
+.face-pop { animation: face-pop 0.4s ease-out; }
+@keyframes ack-dots {
+  0%, 100% { opacity: 0.25; }
+  50% { opacity: 1; }
+}
+.ack-dots { animation: ack-dots 0.9s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) {
+  .face-nod, .face-pop, .ack-dots { animation: none; }
+}

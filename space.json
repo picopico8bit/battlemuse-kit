@@ -1,0 +1,8 @@
+{
+  "description": "A boxing match game where two owners act as seconds and their Muses fight as partner boxers in a shared space.",
+  "entry": "client/dist/index.html",
+  "name": "BATTLEMUSE",
+  "platformVersion": 33,
+  "runtime": "typescript",
+  "slug": "your-space-slug"
+}
