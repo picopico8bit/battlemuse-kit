@@ -99,6 +99,8 @@ const JOLLY_MAP = [
   ".XXXXXXXXXXXX.",
   "XXXXXXXXXXXXXX",
   "XXXXXXXXXXXXXX",
+  "..XXX....XXX..",
+  "..XXX....XXX..",
   ".XXXX....XXXX.",
 ];
 const JOLLY_BODIES = ["#f0e2c8", "#f0e2c8", "#f0e2c8", "#f6d9c9", "#d9ecd2", "#d2e4f6", "#f6d2dd", "#e6ddf6", "#f9ecc9"];
@@ -340,6 +342,11 @@ function drawJollyFighter(c: CanvasRenderingContext2D, cx: number, cy: number, s
   const cornerColor = side === "red" ? "#d43a2b" : "#2b6fd4";
   const cornerDark = side === "red" ? "#96200f" : "#174a96";
   const trunks = side === "red" ? "#b0271a" : "#2456a8";
+  // 脚（クリーム色。トランクスの下から靴までつなぐ。相棒／人間と
+  // 同じ位置・太さで、縁だけ濃いクリームにして明るいキャンバスでも
+  // 脚として読めるようにする）
+  px(c, -6, -7, 4, 6, bodyD); px(c, 3, -7, 4, 6, bodyD);
+  px(c, -5, -7, 2, 5, body); px(c, 4, -7, 2, 5, body);
   // 足（コーナー色のライン入り）
   px(c, -7, -2, 6, 2, bodyD); px(c, 2, -2, 6, 2, bodyD);
   px(c, -7, -1, 6, 1, cornerColor); px(c, 2, -1, 6, 1, cornerColor);
@@ -595,7 +602,7 @@ function jollySprite(body: string, acc: string, accColor: string): HTMLCanvasEle
   if (hit) return hit;
   const cv = document.createElement("canvas");
   cv.width = 28;
-  cv.height = 28;
+  cv.height = 32;
   const g = cv.getContext("2d");
   if (g) {
     g.imageSmoothingEnabled = false;
@@ -610,9 +617,9 @@ function drawCrowd(c: CanvasRenderingContext2D, t: number, excite: number) {
     const bobY = Math.abs(Math.sin(t * m.speed + m.phase)) * -amp;
     c.fillStyle = "rgba(0,0,0,.3)";
     c.beginPath();
-    c.ellipse(m.x + 7 * m.s, m.y + 14 * m.s, 7 * m.s, 2.2 * m.s, 0, 0, Math.PI * 2);
+    c.ellipse(m.x + 7 * m.s, m.y + 16 * m.s, 7 * m.s, 2.2 * m.s, 0, 0, Math.PI * 2);
     c.fill();
-    c.drawImage(jollySprite(m.body, m.acc, m.accColor), m.x, m.y + bobY, 14 * m.s, 14 * m.s);
+    c.drawImage(jollySprite(m.body, m.acc, m.accColor), m.x, m.y + bobY, 14 * m.s, 16 * m.s);
   }
 }
 
@@ -1283,9 +1290,9 @@ export function JollyFigure({ label }: { label: string }) {
     <canvas
       ref={ref}
       width={14}
-      height={15}
+      height={16}
       className="shrink-0"
-      style={{ width: 26, height: 28, imageRendering: "pixelated" }}
+      style={{ width: 26, height: 30, imageRendering: "pixelated" }}
       role="img"
       aria-label={label}
     />
