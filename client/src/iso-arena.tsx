@@ -1,32 +1,42 @@
 // 斜め上視点（アイソメトリック風）のドット絵リング。
+// 現行デザイン「BATTLEMUSE 現行デザイン」の見た目と動きを本体へ移植したもの:
 // 段々の観客席にMuseのデフォルトアバターJollyのちびドット化が並び、
-// 当たりが出ると跳ねて沸く。選手は性格ごとの汎用ちびキャラで
-// リング内を前後左右に動き回り、技名ラベルとダメージ数字が
-// 頭上にポップする。動きは表示側で自律的に相手の周りを
+// 当たりが出ると跳ねて沸く。選手はちびキャラでリング内を前後左右に
+// 動き回り、技名ラベルとダメージ数字が頭上にポップする。
+// 動きは現行デザインの方式そのまま: 選手は表示側で自律的に相手の周りを
 // ステップし続け（目標点は相手中心・半径0.38〜0.62、0.5〜1.1秒ごとに
 // 引き直し、等速0.55×(0.6+スタミナ/160)）、サーバー判定は
 // パンチ／被弾／ガード／ノックバック（0.09）としてだけ反映する。
 // サーバー位置を追いかける方式は両者が一緒に滑って見えるため使わない。
 // 試合システム・数値はサーバーが正で、ここは表示だけを担う。
 import { useEffect, useRef } from "react";
+import { processPoseImage } from "./pose-image";
 
 export type ArenaPose =
   | "idle" | "punch" | "body" | "upper" | "guard" | "hit" | "down" | "victory" | "sad";
 export type ChibiVariant =
-  | "partner" | "berserker" | "calculator" | "trickster" | "craftsman" | "balanced";
+  | "partner" | "berserker" | "calculator" | "trickster" | "craftsman" | "balanced"
+  // デフォルトキャラJolly（ゲスト向けマスク用。青／赤は鉢巻き・
+  // トランクス・グローブのコーナー色と向きで見分ける）
+  | "jolly";
 
 export interface ArenaFighter {
   name: string;
   tactic: string;
   pose: ArenaPose;
   hp: number;
-  /** ステップ速度 0.55×(0.6+stamina/160) に使う */
+  /** ステップ速度 0.55×(0.6+stamina/160) に使う（現行デザインの式） */
   stamina: number;
   buff: boolean;
   ghost: boolean;
   variant: ChibiVariant;
-  // 試合中の選手は登録イラストではなく、常にドットの小さい
-  // ミニキャラで描く（登録ちび全身はロビーVS専用）。
+  // 登録済みコーナーのちび全身（無ければアバター）画像URL。試合中は
+  // 画像そのものは貼らず、描画ドットミニキャラの形のまま、登録画像
+  // から拾った髪・顔・服の色と耳・ロングヘアの特徴だけを反映して
+  // 誰か見分けられるようにする。未登録・ゲスト向けに伏せられた
+  // コーナーは null で、variant の描画ミニキャラ（デフォルトJolly等）
+  // で戦う。
+  imageUrl?: string | null;
 }
 
 export interface ArenaEvent {
@@ -182,16 +192,16 @@ interface Palette {
   skin: string; skinD: string; hair: string; top: string; topD: string;
   trunks: string; glove: string; gloveD: string; shoe: string;
 }
-const HUMAN_PALETTES: Record<ChibiVariant, Palette> = {
-  // 熱血相棒: 汎用プレースホルダ（特定の選手の姿ではない）
+const HUMAN_PALETTES: Record<Exclude<ChibiVariant, "jolly">, Palette> = {
+  // 熱血相棒: 緑髪＋黄色トップス
   partner: { skin: "#f2c49b", skinD: "#d99e6f", hair: "#2b6e5c", top: "#f5b93f", topD: "#2b6e5c", trunks: "#2456a8", glove: "#d43a2b", gloveD: "#96200f", shoe: "#26262c" },
-  // 猪突猛進: 赤髪ツンツン
+  // カイ（猪突猛進）: 赤髪ツンツン
   berserker: { skin: "#f2c49b", skinD: "#d99e6f", hair: "#8c2f1d", top: "#33333c", topD: "#d43a2b", trunks: "#b0271a", glove: "#d43a2b", gloveD: "#96200f", shoe: "#26262c" },
-  // 鉄壁の計算屋: 青灰髪＋メガネ
+  // ゴウ（鉄壁の計算屋）: 青灰髪＋メガネ
   calculator: { skin: "#f6d7b8", skinD: "#dda87c", hair: "#3a4a66", top: "#274b6e", topD: "#7fd4e8", trunks: "#1d3a56", glove: "#2b8fd4", gloveD: "#174a96", shoe: "#26262c" },
-  // トリックスター: 紫髪＋キャップ
+  // ミラ（トリックスター）: 紫髪＋キャップ
   trickster: { skin: "#f2c49b", skinD: "#d99e6f", hair: "#7a4fd0", top: "#4a2b6e", topD: "#e56aa0", trunks: "#5c3396", glove: "#b04fd4", gloveD: "#6e2496", shoe: "#26262c" },
-  // 静かな職人: 茶髪＋鉢巻き
+  // ジン（静かな職人）: 茶髪＋鉢巻き
   craftsman: { skin: "#e8b88a", skinD: "#c98f5c", hair: "#4a3220", top: "#3f5a3a", topD: "#c9a86a", trunks: "#33502e", glove: "#3fae6a", gloveD: "#1f6e3e", shoe: "#26262c" },
   balanced: { skin: "#f2c49b", skinD: "#d99e6f", hair: "#26262c", top: "#55555f", topD: "#f5b93f", trunks: "#8c5a1d", glove: "#f08a1d", gloveD: "#96200f", shoe: "#26262c" },
 };
@@ -221,8 +231,16 @@ function arms(c: CanvasRenderingContext2D, pose: ArenaPose, sleeve: string, glov
 
 export type FaceExpression = "glare" | "win" | "lose" | "draw";
 
-function drawHuman(c: CanvasRenderingContext2D, cx: number, cy: number, s: number, dir: number, pose: ArenaPose, t: number, variant: ChibiVariant, side?: "blue" | "red", expr?: FaceExpression, noArms = false) {
-  const base = HUMAN_PALETTES[variant];
+// 登録キャラ用: 描画ミニキャラの形はそのままに、登録画像から拾った
+// 色（palette）と特徴（耳・ロングヘア）だけを差し替える。
+interface RegisteredLook {
+  palette: Palette;
+  ears: boolean;
+  longHair: boolean;
+}
+
+function drawHuman(c: CanvasRenderingContext2D, cx: number, cy: number, s: number, dir: number, pose: ArenaPose, t: number, variant: Exclude<ChibiVariant, "jolly">, side?: "blue" | "red", expr?: FaceExpression, noArms = false, look?: RegisteredLook) {
+  const base = look?.palette ?? HUMAN_PALETTES[variant];
   const p = side === "blue"
     ? { ...base, trunks: "#2456a8", glove: "#2b6fd4", gloveD: "#174a96" }
     : side === "red"
@@ -242,6 +260,18 @@ function drawHuman(c: CanvasRenderingContext2D, cx: number, cy: number, s: numbe
   px(c, -7, -12, 15, 6, p.trunks); px(c, -7, -12, 15, 2, "#f5f5f5");
   px(c, -7, -21, 14, 10, p.top); px(c, -7, -21, 14, 2, p.topD);
   px(c, -3, -18, 6, 5, p.topD);
+  if (look?.longHair) {
+    // 肩の横に垂れる髪（登録画像で髪が肩まで届いている場合だけ）
+    px(c, -10, -27, 3, 12, p.hair); px(c, 7, -27, 3, 12, p.hair);
+    px(c, -9, -15, 2, 2, p.hair); px(c, 7, -15, 2, 2, p.hair);
+  }
+  if (look?.ears) {
+    // 三角の耳（登録画像の頭頂左右に耳がある場合だけ）
+    px(c, -9, -34, 2, 2, p.hair); px(c, -10, -32, 4, 3, p.hair);
+    px(c, -8, -33, 2, 2, "#e8a0a8");
+    px(c, 7, -34, 2, 2, p.hair); px(c, 6, -32, 4, 3, p.hair);
+    px(c, 6, -33, 2, 2, "#e8a0a8");
+  }
   px(c, -7, -29, 14, 10, p.skin);
   px(c, -7, -31, 14, 4, p.hair); px(c, -7, -28, 3, 4, p.hair); px(c, 4, -28, 3, 3, p.hair);
   if (variant === "berserker") {
@@ -292,6 +322,267 @@ function drawHuman(c: CanvasRenderingContext2D, cx: number, cy: number, s: numbe
   }
   if (!noArms) arms(c, pose, p.skin, p.glove, p.gloveD, t, true);
   c.restore();
+}
+
+// デフォルトキャラJollyの選手版（ゲスト向けマスク用）。観客Jollyと同じ丸い体・
+// クリーム色の顔で、鉢巻き・トランクス・グローブのコーナー色と
+// 向き（青=右向き／赤=左向き）で両コーナーを見分ける。
+function drawJollyFighter(c: CanvasRenderingContext2D, cx: number, cy: number, s: number, dir: number, pose: ArenaPose, t: number, expr?: FaceExpression, noArms = false, side: "blue" | "red" = "blue") {
+  c.save();
+  c.translate(cx, cy);
+  c.scale(dir * s, s);
+  const bob = pose === "idle" || pose === "guard" ? Math.round(Math.sin(t * 7 + 1) * 0.7) : 0;
+  const lean = pose === "body" ? 2 : pose === "hit" ? -2 : pose === "upper" ? 1 : pose === "sad" ? 1 : 0;
+  c.translate(lean, bob + (pose === "sad" ? 2 : 0));
+  if (pose === "down") { c.rotate(-0.5); c.translate(0, 4); }
+  if (pose === "sad") c.rotate(0.06);
+  const body = "#f0e2c8", bodyD = "#d9c49a", face = "#fff3d6";
+  const cornerColor = side === "red" ? "#d43a2b" : "#2b6fd4";
+  const cornerDark = side === "red" ? "#96200f" : "#174a96";
+  const trunks = side === "red" ? "#b0271a" : "#2456a8";
+  // 足（コーナー色のライン入り）
+  px(c, -7, -2, 6, 2, bodyD); px(c, 2, -2, 6, 2, bodyD);
+  px(c, -7, -1, 6, 1, cornerColor); px(c, 2, -1, 6, 1, cornerColor);
+  // 丸い体
+  px(c, -7, -30, 14, 2, body);
+  px(c, -9, -28, 18, 2, body);
+  px(c, -10, -26, 20, 14, body);
+  px(c, -9, -12, 18, 3, body);
+  px(c, -10, -26, 2, 14, bodyD); px(c, 8, -26, 2, 14, bodyD);
+  px(c, -9, -13, 18, 1, bodyD);
+  // トランクス（コーナー色）
+  px(c, -9, -11, 18, 5, trunks); px(c, -9, -11, 18, 2, "#f5f5f5");
+  px(c, -2, -9, 4, 3, cornerDark);
+  // 顔
+  px(c, -6, -26, 12, 2, face);
+  px(c, -7, -24, 14, 8, face);
+  px(c, -6, -16, 12, 2, face);
+  // 鉢巻き（コーナー色）＋結び目の垂れ
+  px(c, -10, -30, 20, 3, cornerColor);
+  px(c, -10, -28, 20, 1, cornerDark);
+  px(c, -3, -30, 6, 3, cornerDark);
+  px(c, -12, -28, 3, 6, cornerColor); px(c, -12, -23, 3, 1, cornerDark);
+  // ほっぺ
+  px(c, -8, -19, 3, 2, "#ffb3a0"); px(c, 6, -19, 3, 2, "#ffb3a0");
+  if (pose === "hit" || pose === "down" || pose === "sad") {
+    px(c, -5, -22, 3, 1, "#26221e"); px(c, 3, -22, 3, 1, "#26221e");
+  } else {
+    px(c, -4, -23, 2, 3, "#26221e"); px(c, 3, -23, 2, 3, "#26221e");
+  }
+  px(c, -1, -19, 3, 1, "#7a4a3a"); px(c, 0, -18, 1, 1, "#7a4a3a");
+  if (expr === "glare") {
+    px(c, -7, -26, 3, 1, "#26221e"); px(c, -4, -25, 3, 1, "#26221e");
+    px(c, 5, -26, 3, 1, "#26221e"); px(c, 2, -25, 3, 1, "#26221e");
+    px(c, -2, -18, 5, 1, "#26221e"); px(c, -1, -18, 3, 1, "#ffffff");
+    px(c, 0, -18, 1, 1, "#26221e");
+  } else if (expr === "win") {
+    px(c, -5, -23, 4, 2, face); px(c, 2, -23, 4, 2, face);
+    px(c, -5, -22, 1, 1, "#26221e"); px(c, -4, -23, 2, 1, "#26221e"); px(c, -2, -22, 1, 1, "#26221e");
+    px(c, 2, -22, 1, 1, "#26221e"); px(c, 3, -23, 2, 1, "#26221e"); px(c, 5, -22, 1, 1, "#26221e");
+    px(c, -3, -18, 7, 2, "#26221e"); px(c, -2, -18, 5, 1, "#ffffff");
+    px(c, -13, -32, 1, 3, "#ffd75e"); px(c, -14, -31, 3, 1, "#ffd75e");
+    px(c, 12, -30, 1, 3, "#ffd75e"); px(c, 11, -29, 3, 1, "#ffd75e");
+  } else if (expr === "lose") {
+    px(c, 1, -25, 6, 5, "rgba(122,79,208,.55)");
+    px(c, -5, -23, 1, 1, "#26221e"); px(c, -3, -23, 1, 1, "#26221e");
+    px(c, -4, -22, 1, 1, "#26221e");
+    px(c, -5, -21, 1, 1, "#26221e"); px(c, -3, -21, 1, 1, "#26221e");
+    px(c, -8, -19, 5, 2, "#f3d9a8"); px(c, -7, -20, 3, 4, "#f3d9a8");
+    px(c, -12, -26, 2, 3, "#7fd4e8"); px(c, 11, -23, 2, 3, "#7fd4e8");
+    px(c, -2, -17, 2, 1, "#26221e"); px(c, 1, -18, 2, 1, "#26221e");
+  }
+  if (!noArms) arms(c, pose, body, cornerColor, cornerDark, t);
+  c.restore();
+}
+
+// ---------- 登録キャラの色・特徴の抽出 ----------
+// 登録ちび全身／アバターをドット化して貼ると、細部が残って
+// イラストを貼った見た目になってしまう。試合中は以前の描画ドット
+// ミニキャラの形に戻し、登録画像からは髪・顔・服・差し色と
+// 耳・ロングヘアの有無だけを拾って反映する。読み込み終わるまでは
+// variant の描画ミニキャラで戦い、失敗したらそのまま描画
+// ミニキャラに留まる（登録済みでも画面が空にならない）。
+const registeredLooks = new Map<string, RegisteredLook | null>();
+const registeredPending = new Set<string>();
+
+type Rgb = { r: number; g: number; b: number };
+const rgbHex = ({ r, g, b }: Rgb) =>
+  `#${[r, g, b].map((v) => Math.round(Math.min(255, Math.max(0, v))).toString(16).padStart(2, "0")).join("")}`;
+const shadeRgb = ({ r, g, b }: Rgb, f: number): Rgb => ({ r: r * f, g: g * f, b: b * f });
+const lumRgb = ({ r, g, b }: Rgb) => (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+const satRgb = ({ r, g, b }: Rgb) => {
+  const mx = Math.max(r, g, b);
+  return mx === 0 ? 0 : (mx - Math.min(r, g, b)) / mx;
+};
+const distRgb = (a: Rgb, b: Rgb) =>
+  Math.hypot(a.r - b.r, a.g - b.g, a.b - b.b);
+
+function extractRegisteredLook(img: HTMLImageElement): RegisteredLook | null {
+  const scale = Math.min(1, 160 / Math.max(img.naturalWidth, img.naturalHeight));
+  const sw = Math.max(1, Math.round(img.naturalWidth * scale));
+  const sh = Math.max(1, Math.round(img.naturalHeight * scale));
+  const src = document.createElement("canvas");
+  src.width = sw;
+  src.height = sh;
+  const sg = src.getContext("2d");
+  if (!sg) return null;
+  sg.drawImage(img, 0, 0, sw, sh);
+  const data = sg.getImageData(0, 0, sw, sh).data;
+  const at = (x: number, y: number) => {
+    const i = (y * sw + x) * 4;
+    return { r: data[i] ?? 0, g: data[i + 1] ?? 0, b: data[i + 2] ?? 0, a: data[i + 3] ?? 0 };
+  };
+  // キャラ本体の範囲（透明な余白を除く）
+  let minX = sw, minY = sh, maxX = -1, maxY = -1;
+  for (let y = 0; y < sh; y++) {
+    for (let x = 0; x < sw; x++) {
+      if (at(x, y).a > 128) {
+        if (x < minX) minX = x;
+        if (x > maxX) maxX = x;
+        if (y < minY) minY = y;
+        if (y > maxY) maxY = y;
+      }
+    }
+  }
+  if (maxX < minX || maxY < minY) return null;
+  const bw = maxX - minX + 1;
+  const bh = maxY - minY + 1;
+
+  // 本体範囲に対する割合で領域を指定し、その中の代表色を拾う。
+  // 色は16段階に丸めて数え、平均色を返す。ほぼ白は背景・白目の
+  // 拾い間違いを避けるため、他に候補がある限り外す。
+  const pickColor = (
+    x0: number, y0: number, x1: number, y1: number,
+    opts?: { lightOnly?: boolean; avoid?: Rgb },
+  ): Rgb | null => {
+    const buckets = new Map<number, { n: number; r: number; g: number; b: number }>();
+    const xa = Math.floor(minX + bw * x0), xb = Math.ceil(minX + bw * x1);
+    const ya = Math.floor(minY + bh * y0), yb = Math.ceil(minY + bh * y1);
+    for (let y = ya; y < yb; y++) {
+      for (let x = xa; x < xb; x++) {
+        const pxv = at(x, y);
+        if (pxv.a <= 128) continue;
+        const key = ((pxv.r >> 4) << 8) | ((pxv.g >> 4) << 4) | (pxv.b >> 4);
+        const cur = buckets.get(key) ?? { n: 0, r: 0, g: 0, b: 0 };
+        cur.n += 1; cur.r += pxv.r; cur.g += pxv.g; cur.b += pxv.b;
+        buckets.set(key, cur);
+      }
+    }
+    const cands = [...buckets.values()]
+      .map((v) => ({ n: v.n, rgb: { r: v.r / v.n, g: v.g / v.n, b: v.b / v.n } }))
+      .sort((a, b) => b.n - a.n);
+    const usable = cands.filter(({ rgb }) =>
+      !(rgb.r > 242 && rgb.g > 242 && rgb.b > 242)
+      && (!opts?.lightOnly || lumRgb(rgb) > 0.5)
+      && (!opts?.avoid || distRgb(rgb, opts.avoid) > 48));
+    return (usable[0] ?? cands[0])?.rgb ?? null;
+  };
+  // 領域の中で不透明ピクセルが占める割合（耳・髪の形判定用）
+  const coverage = (x0: number, y0: number, x1: number, y1: number, near?: Rgb) => {
+    let hit = 0, total = 0;
+    const xa = Math.floor(minX + bw * x0), xb = Math.ceil(minX + bw * x1);
+    const ya = Math.floor(minY + bh * y0), yb = Math.ceil(minY + bh * y1);
+    for (let y = ya; y < yb; y++) {
+      for (let x = xa; x < xb; x++) {
+        total += 1;
+        const pxv = at(x, y);
+        if (pxv.a > 128 && (!near || distRgb(pxv, near) < 72)) hit += 1;
+      }
+    }
+    return total === 0 ? 0 : hit / total;
+  };
+
+  const hairRaw = pickColor(0.08, 0, 0.92, 0.24);
+  const face = pickColor(0.36, 0.18, 0.64, 0.42, { lightOnly: true })
+    ?? pickColor(0.36, 0.18, 0.64, 0.42)
+    ?? { r: 242, g: 196, b: 155 };
+  // 髪と顔が同系色（毛色の濃淡など）なら髪を落として境目を作る
+  const hair = hairRaw
+    ? (distRgb(hairRaw, face) < 40 ? shadeRgb(hairRaw, 0.62) : hairRaw)
+    : { r: 38, g: 38, b: 44 };
+  const top = pickColor(0.18, 0.46, 0.82, 0.74, { avoid: face })
+    ?? { r: 85, g: 85, b: 95 };
+  // 差し色: 全体で鮮やかさ×面積が一番大きい色（リボン・ライン等）。
+  // 顔・服と同系色は除く。無ければ服の明色。
+  const accent = (() => {
+    const buckets = new Map<number, { n: number; r: number; g: number; b: number }>();
+    let total = 0;
+    for (let y = minY; y <= maxY; y++) {
+      for (let x = minX; x <= maxX; x++) {
+        const pxv = at(x, y);
+        if (pxv.a <= 128) continue;
+        total += 1;
+        const key = ((pxv.r >> 4) << 8) | ((pxv.g >> 4) << 4) | (pxv.b >> 4);
+        const cur = buckets.get(key) ?? { n: 0, r: 0, g: 0, b: 0 };
+        cur.n += 1; cur.r += pxv.r; cur.g += pxv.g; cur.b += pxv.b;
+        buckets.set(key, cur);
+      }
+    }
+    let best: Rgb | null = null;
+    let bestScore = 0;
+    for (const v of buckets.values()) {
+      if (v.n < total * 0.005) continue;
+      const rgb = { r: v.r / v.n, g: v.g / v.n, b: v.b / v.n };
+      if (distRgb(rgb, face) <= 48 || distRgb(rgb, top) <= 48) continue;
+      const score = satRgb(rgb) * Math.sqrt(v.n);
+      if (satRgb(rgb) > 0.35 && score > bestScore) {
+        bestScore = score;
+        best = rgb;
+      }
+    }
+    return best;
+  })();
+  const topD = accent ?? shadeRgb(top, 1.45);
+
+  // 耳: 頭頂の左右隅が埋まっていて中央が空いている形
+  const ears = coverage(0, 0, 0.2, 0.13) > 0.35
+    && coverage(0.8, 0, 1, 0.13) > 0.35
+    && coverage(0.36, 0, 0.64, 0.07) < 0.35;
+  // ロングヘア: 肩の横に髪色が垂れている
+  const longHair = coverage(0, 0.34, 0.15, 0.58, hairRaw ?? hair) > 0.22
+    || coverage(0.85, 0.34, 1, 0.58, hairRaw ?? hair) > 0.22;
+
+  return {
+    palette: {
+      skin: rgbHex(face),
+      skinD: rgbHex(shadeRgb(face, 0.8)),
+      hair: rgbHex(hair),
+      top: rgbHex(top),
+      topD: rgbHex(topD),
+      // トランクス・グローブはコーナー色で上書きされる
+      trunks: "#8c5a1d", glove: "#f08a1d", gloveD: "#96200f",
+      shoe: "#26262c",
+    },
+    ears,
+    longHair,
+  };
+}
+
+function registeredLook(url: string): RegisteredLook | null {
+  if (registeredLooks.has(url)) return registeredLooks.get(url) ?? null;
+  if (!registeredPending.has(url)) {
+    registeredPending.add(url);
+    void processPoseImage(url)
+      .then((processed) => new Promise<void>((resolve) => {
+        const img = new Image();
+        img.onload = () => {
+          try {
+            registeredLooks.set(url, extractRegisteredLook(img));
+          } catch {
+            registeredLooks.set(url, null);
+          }
+          resolve();
+        };
+        img.onerror = () => {
+          registeredLooks.set(url, null);
+          resolve();
+        };
+        img.src = processed ?? url;
+      }))
+      .catch(() => { registeredLooks.set(url, null); })
+      .finally(() => { registeredPending.delete(url); });
+  }
+  return null;
 }
 
 // 観客Jollyは色・小物の組み合わせごとにスプライト化して使い回す。
@@ -361,7 +652,7 @@ function drawRingBase(c: CanvasRenderingContext2D) {
   poly(c, [tr, br, { x: br.x, y: br.y + d }, { x: tr.x, y: tr.y + d }], "#123a78");
   c.save();
   c.fillStyle = "#ffd75e";
-  c.font = "bold 13px sans-serif";
+  c.font = "13px sans-serif";
   c.textAlign = "center";
   c.fillText("BATTLEMUSE", RING.cx, br.y + d - 8);
   c.restore();
@@ -468,7 +759,7 @@ export function IsoArena({ blue, red, ev, crowd, slowmo, phase, paused }: {
     const labels: Label[] = [];
     const floats: FloatNum[] = [];
 
-    // 選手状態: 位置はリング座標1つだけ。
+    // 現行デザインの選手状態そのまま（newFighter）: 位置はリング座標1つだけ。
     // サーバー位置は追わない。判定イベントだけを attack() と同じ形で反映する。
     interface Sim {
       x: number; y: number; tx: number; ty: number;
@@ -493,7 +784,7 @@ export function IsoArena({ blue, red, ev, crowd, slowmo, phase, paused }: {
     const screenOf = (side: "blue" | "red") => iso(sim[side].x, sim[side].y);
 
     // 表示ポーズ: ダウン／勝利（サーバー状態）が最優先、次に判定イベントの
-    // ポーズ（攻撃0.42・被弾0.4・ガード0.35秒で待機へ戻る）、
+    // ポーズ（現行デザインの poseT: 攻撃0.42・被弾0.4・ガード0.35秒で待機へ戻る）、
     // 最後に守り戦術のガード。App側の「900ms保持」には引きずられない。
     const effectivePose = (side: "blue" | "red"): ArenaPose => {
       const propPose = propsRef.current[side].pose;
@@ -503,10 +794,10 @@ export function IsoArena({ blue, red, ev, crowd, slowmo, phase, paused }: {
       return "idle";
     };
 
-    // 攻撃の反映: 攻撃ポーズ0.42秒、ガード0.35秒、
+    // 現行デザインの attack() の反映部分: 攻撃ポーズ0.42秒、ガード0.35秒、
     // 被弾0.4秒＋フラッシュ0.18秒＋ノックバック0.09（位置そのものが
     // 少し後退して残り、その後のステップで戻る）。踏み込みの移動や
-    // オフセット足し算は入れない。
+    // オフセット足し算は現行デザインにないので入れない。
     const onEvent = (e: ArenaEvent) => {
       const addLabel = (side: "blue" | "red", text: string, color: string) => {
         const p = screenOf(side);
@@ -554,7 +845,7 @@ export function IsoArena({ blue, red, ev, crowd, slowmo, phase, paused }: {
           excite = clamp(excite + 0.45, 0, 1);
         }
         // blocked は「この側がガードで受けた」という守った側基準のフラグ
-        // （miss は攻撃側基準）。ガードで位置は動かない。
+        // （miss は攻撃側基準）。現行デザインではガードで位置は動かない。
         if (s.blocked) {
           sim[foe].combo = 0;
           sim[s.side].pose = "guard";
@@ -563,7 +854,7 @@ export function IsoArena({ blue, red, ev, crowd, slowmo, phase, paused }: {
           excite = clamp(excite + 0.25, 0, 1);
         } else if (s.miss && s.dmg <= 0) {
           att.combo = 0;
-          // 回避: 衝撃ではなく通常ステップの
+          // 回避: 現行デザインにない判定なので、衝撃ではなく通常ステップの
           // 目標点を斜め横へ置き換えて一歩逃げる形にする
           const dx = def.x - att.x;
           const dy = def.y - att.y;
@@ -580,8 +871,8 @@ export function IsoArena({ blue, red, ev, crowd, slowmo, phase, paused }: {
       }
     };
 
-    // ステップ移動。戦術は目標半径の寄せ
-    // だけに使い、引き直し間隔・角度の振れ・等速の数値を保つ。
+    // 現行デザインの stepFighter() の移動部分そのまま。戦術は目標半径の寄せ
+    // だけに使い、引き直し間隔・角度の振れ・等速は現行デザインの数値を保つ。
     const stepFighter = (side: "blue" | "red", dt: number) => {
       const f = sim[side];
       const opp = sim[side === "blue" ? "red" : "blue"];
@@ -637,7 +928,7 @@ export function IsoArena({ blue, red, ev, crowd, slowmo, phase, paused }: {
           if (Math.abs(f.ty) > 0.68) f.ty *= 0.9;
         }
       } else {
-        return; // ロビー・作戦・終了後はその場で揺れるだけ
+        return; // ロビー・作戦・終了後はその場で揺れるだけ（現行デザインの over と同じ）
       }
       const mx = f.tx - f.x;
       const my = f.ty - f.y;
@@ -713,10 +1004,21 @@ export function IsoArena({ blue, red, ev, crowd, slowmo, phase, paused }: {
       }
       c.save();
       if (f.ghost) c.globalAlpha = 0.5;
-      // 試合中は両選手ともドットの小さいミニキャラ。登録ちび全身
-      // イラストはロビーVS専用で、リングには出さない。パンチ・
-      // 被弾・ガード・ダウン等のポーズはドット描画側で出す。
-      drawHuman(c, p.x, p.y, 2.05, dir, pose, reduced ? 0.4 : t, f.variant, side);
+      // 試合中は両選手とも描画ドットの小さいミニキャラ。登録済み
+      // コーナーは登録画像から拾った色・耳・ロングヘアを描画ミニ
+      // キャラに反映して誰か見分けられるようにし（画像そのものは
+      // 貼らない）、未登録・画像がまだ読めていない間は
+      // variant の描画ミニキャラで戦う。
+      const look = f.imageUrl && f.variant !== "jolly"
+        ? registeredLook(f.imageUrl)
+        : null;
+      if (look) {
+        drawHuman(c, p.x, p.y, 2.05, dir, pose, reduced ? 0.4 : t, "balanced", side, undefined, false, look);
+      } else if (f.variant === "jolly") {
+        drawJollyFighter(c, p.x, p.y, 2.05, dir, pose, reduced ? 0.4 : t, undefined, false, side);
+      } else {
+        drawHuman(c, p.x, p.y, 2.05, dir, pose, reduced ? 0.4 : t, f.variant, side);
+      }
       c.restore();
       if (sim[side].flash > 0) {
         c.fillStyle = "rgba(255,255,255,.45)";
@@ -757,7 +1059,7 @@ export function IsoArena({ blue, red, ev, crowd, slowmo, phase, paused }: {
     document.addEventListener("visibilitychange", invalidateCaches);
     window.addEventListener("pageshow", invalidateCaches);
 
-    // フレーム処理: realDt上限0.05、スローモーション中は
+    // 現行デザインの frame() そのまま: realDt上限0.05、スローモーション中は
     // dt全体が0.45倍（ステップもポーズも跳ねも一緒に緩む）。
     const drawFrame = (now: number) => {
       const realDt = Math.min(0.05, Math.max(0, (now - last) / 1000));
@@ -766,7 +1068,7 @@ export function IsoArena({ blue, red, ev, crowd, slowmo, phase, paused }: {
       const dt = realDt * (props.slowmo ? 0.45 : 1);
       t += reduced ? dt * 0.3 : dt;
 
-      // 試合開始（作戦／ロビー／終了 → 対戦）は初期配置（±0.42）へ。
+      // 試合開始（作戦／ロビー／終了 → 対戦）は現行デザインの初期配置（±0.42）へ。
       // コーナー明けはテレポートせず、コーナーから歩いて間合いへ戻る
       // （目標を引き直すので端に立ったままにはならない）。
       if (props.phase !== lastPhase) {
@@ -844,7 +1146,7 @@ export function IsoArena({ blue, red, ev, crowd, slowmo, phase, paused }: {
         c.globalAlpha = k > 0.75 ? 1 - (k - 0.75) / 0.25 : 1;
         c.translate(clamp(l.x, 52, W - 52), l.y - k * 10);
         c.scale(pop, pop);
-        c.font = "bold 17px sans-serif";
+        c.font = "17px sans-serif";
         const w = c.measureText(l.text).width + 18;
         c.fillStyle = l.color;
         c.beginPath();
@@ -865,7 +1167,7 @@ export function IsoArena({ blue, red, ev, crowd, slowmo, phase, paused }: {
         const k = fl.t / fl.life;
         c.save();
         c.globalAlpha = 1 - k;
-        c.font = "bold 16px sans-serif";
+        c.font = "16px sans-serif";
         c.textAlign = "center";
         c.lineWidth = 3;
         c.strokeStyle = "rgba(0,0,0,.65)";
@@ -923,7 +1225,8 @@ export function ChibiFigure({ variant, side, className, label, pose = "idle" }: 
     if (!canvas || !c) return;
     c.imageSmoothingEnabled = false;
     c.clearRect(0, 0, canvas.width, canvas.height);
-    drawHuman(c, 21, 52, 1.45, side === "blue" ? 1 : -1, pose, 0.4, variant, side);
+    if (variant === "jolly") drawJollyFighter(c, 21, 52, 1.45, side === "blue" ? 1 : -1, pose, 0.4, undefined, false, side);
+    else drawHuman(c, 21, 52, 1.45, side === "blue" ? 1 : -1, pose, 0.4, variant, side);
   }, [variant, side, pose]);
   return (
     <canvas
@@ -950,7 +1253,8 @@ export function ChibiFace({ variant, side, label }: {
     if (!canvas || !c) return;
     c.imageSmoothingEnabled = false;
     c.clearRect(0, 0, canvas.width, canvas.height);
-    drawHuman(c, 15, 34, 0.95, 1, "idle", 0.4, variant, side);
+    if (variant === "jolly") drawJollyFighter(c, 15, 34, 0.95, 1, "idle", 0.4, undefined, false, side);
+    else drawHuman(c, 15, 34, 0.95, 1, "idle", 0.4, variant, side);
   }, [variant, side]);
   return (
     <canvas
@@ -1006,7 +1310,8 @@ export function ChibiFaceLarge({ variant, side, expression, label, size = 148 }:
     c.clearRect(0, 0, canvas.width, canvas.height);
     const pose: ArenaPose = expression === "win" ? "victory"
       : expression === "lose" ? "sad" : "guard";
-    drawHuman(c, 66, 192, 5, 1, pose, 0.4, variant, side, expression, true);
+    if (variant === "jolly") drawJollyFighter(c, 66, 196, 5, 1, pose, 0.4, expression, true, side);
+    else drawHuman(c, 66, 192, 5, 1, pose, 0.4, variant, side, expression, true);
   }, [variant, side, expression]);
   return (
     <canvas

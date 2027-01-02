@@ -1,7 +1,7 @@
 @import "tailwindcss";
 @import "tailwindcss-safe-area";
 
-/* フォントは同梱せず、端末のゴシック系フォントを使う。 */
+/* 文字は端末のゴシックで表示する。 */
 
 @theme {
   --text-xs: 12px;
@@ -248,7 +248,7 @@
   .timer-danger, .crowd-wave, .mic-live { animation: none; }
 }
 
-/* ===== アーケード風システム ===== */
+/* ===== セコンド指示システム arcade system (移植) ===== */
 :root {
   --bg: #171008;
   --surface: #241407;
@@ -257,7 +257,7 @@
   --amber: #f5b93f;
 }
 .font-display {
-  font-family: "Hiragino Kaku Gothic ProN", "Hiragino Sans", "Noto Sans JP", system-ui, sans-serif;
+  font-family: "Hiragino Kaku Gothic ProN", "Noto Sans JP", system-ui, sans-serif;
   font-weight: 400;
   letter-spacing: 0.02em;
 }
@@ -449,7 +449,7 @@ button:focus-visible, summary:focus-visible { outline: 2px solid #ffd23e; outlin
   .mic-preparing, .shout-pop { animation: none; }
 }
 
-/* --- リング内スプライトのフットワーク --- */
+/* --- リング内スプライトのフットワーク（セコンド指示システム移植） --- */
 @keyframes sv-pixel-bob {
   0%, 100% { transform: translateY(0); }
   50% { transform: translateY(-3px); }
@@ -479,7 +479,9 @@ button:focus-visible, summary:focus-visible { outline: 2px solid #ffd23e; outlin
   .arcade-ring { transition: none; }
 }
 
-/* ===== 画面構成・配色・ボタン配置（ロビー／作戦会議／対戦／リザルト） ===== */
+/* ===== 現行デザイン昇格: 現行デザインの画面構成・配色・ボタン配置をそのまま本体へ =====
+   （ロビー／作戦会議／対戦／リザルト。旧UIの
+   ピクセル縁取りボタン・黒地白文字の名残はここで置き換える） */
 .arcade-bg { background: #171008; }
 .arcade-panel {
   border: 3px solid #6b4a26;
@@ -494,7 +496,7 @@ button:focus-visible, summary:focus-visible { outline: 2px solid #ffd23e; outlin
   color: #33240f;
   box-shadow: none;
 }
-/* ボタンは丸み＋グラデーション＋段差影 */
+/* ボタンは現行デザインの丸み＋グラデーション＋段差影 */
 .arcade-btn, .arcade-btn-gold, .arcade-btn-sub, .arcade-shout, .arcade-mic {
   clip-path: none;
   transition: transform 60ms ease, box-shadow 60ms ease, background 60ms ease;
@@ -536,7 +538,7 @@ button:focus-visible, summary:focus-visible { outline: 2px solid #ffd23e; outlin
   outline-offset: 2px;
   filter: none;
 }
-/* マイクは青い角丸ボタン（聞き取り中は赤＋金リング） */
+/* マイクは現行デザインの青い角丸ボタン（聞き取り中は赤＋金リング） */
 .arcade-mic {
   border: 3px solid #ffe1a0;
   border-radius: 14px;
@@ -592,7 +594,7 @@ button:focus-visible, summary:focus-visible { outline: 2px solid #ffd23e; outlin
   background: #0c0c10;
 }
 
-/* ロビー・作戦・リザルト */
+/* ロビー・作戦・リザルト（現行デザインそのまま） */
 .proto-title {
   font-size: 30px; text-align: center; line-height: 1.25;
   color: #ffd75e; text-shadow: 3px 3px 0 #7a4305; margin: 4px 0 2px;

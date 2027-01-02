@@ -1,6 +1,6 @@
-// BATTLEMUSE 試合エンジン。試合の数値はこのファイルが正。
+// BATTLEMUSE 試合エンジン — セコンド指示システム のシステムを数値ごと移植。
 //
-// 主な数値:
+// セコンド指示システム (旧エンジン) の実数値:
 //   体力100 / スタミナ100 / メンタル70、コーナー30秒
 //   ラウンド間回復 HP+6・スタミナ+12
 //   1ラウンドは90秒×3（本物のMuseが考えてセリフ・指示を返す余裕を作る
@@ -60,9 +60,9 @@ export function specialNameOf(personalityKey: string): string {
 }
 
 export const TOTAL_ROUNDS = 3;
-// 合言葉バフ: 次に当たる一撃が1.35倍。連呼が最適解にならないよう、
+// 応援フレーズバフ: 次に当たる一撃が1.35倍。連呼が最適解にならないよう、
 // 一度発動したら試合内時間20秒は再発動しない（クールダウン中・
-// バフ保持中の合言葉はメンタル+2の励ましだけ）。両コーナー共通。
+// バフ保持中の応援フレーズはメンタル+2の励ましだけ）。両コーナー共通。
 export const CATCHPHRASE_BUFF_MULT = 1.35;
 export const CATCHPHRASE_COOLDOWN_MS = 20_000;
 export const ROUND_MS = 90_000;
@@ -108,7 +108,7 @@ export interface Personality {
 
 export const PERSONALITIES: Record<string, Personality> = {
   partner: {
-    key: "partner", label: "熱血相棒", tone: "フランクで熱い。合言葉で燃える",
+    key: "partner", label: "熱血相棒", tone: "フランクで熱い。応援フレーズで燃える",
     power: 1.05, guardMul: 1.0, heart: 0.75, shoutChance: 0.6,
     drift: { guard: { to: "advance", chance: 0.22 }, retreat: { to: "advance", chance: 0.15 } },
     aiWeights: { advance: 4, straight: 3, body: 2, upper: 2, jab: 2, counter: 1, guard: 1, circle: 1 },
@@ -200,7 +200,7 @@ export interface FighterState {
   score: number;
   downs: number;
   buff: boolean;
-  buffCooldownLeftMs: number; // 合言葉バフの再発動まで（試合内時間）
+  buffCooldownLeftMs: number; // 応援フレーズバフの再発動まで（試合内時間）
   tactic: Tactic;
   tacticLeftMs: number;
   tacticFromVoice: boolean;
@@ -394,7 +394,7 @@ export function parseTactic(text: string): Tactic {
   return "advance";
 }
 
-/** 指示の長さで戦術持続 2〜9秒。 */
+/** 指示の長さで戦術持続 2〜9秒（セコンド指示システム）。 */
 export function tacticDurationSec(text: string): number {
   return clamp(2 + text.trim().length * 0.3, 2, 9);
 }
@@ -425,7 +425,7 @@ export function punchKindOfTactic(tactic: Tactic): PunchKind | null {
 export type BuffState = "activated" | "active" | "cooldown" | null;
 
 /**
- * 合言葉バフの発動判定。バフ保持中は上書き・延長せず、クールダウン中は
+ * 応援フレーズバフの発動判定。バフ保持中は上書き・延長せず、クールダウン中は
  * 再発動しない。どちらも励ましとしてメンタルは少しだけ上がる。
  */
 export function tryCatchphraseBuff(
@@ -571,7 +571,7 @@ function aiShout(s: EngineState, cfg: Record<Side, CornerConfig>, side: Side = "
     circle: ["足を使え、回れ回れ！", "回り込め、正面に立つな！"],
     clinch: ["クリンチだ、抱えて休め！"],
     counter: ["誘って返せ！", "来るぞ、合わせろ！"],
-    encourage: me.catchphrase ? [`「${me.catchphrase}」！`, "大丈夫だ、信じろ！"] : ["大丈夫だ、信じろ！"],
+    encourage: [me.catchphrase ? `「${me.catchphrase}」！` : "行くぞ！", "大丈夫だ、信じろ！"],
     none: ["行け！"],
   };
   return { text: pick(shouts[tactic] ?? shouts.none!), tactic };
@@ -579,7 +579,7 @@ function aiShout(s: EngineState, cfg: Record<Side, CornerConfig>, side: Side = "
 
 export function aiCornerAdvice(s: EngineState, cfg: Record<Side, CornerConfig>, side: Side = "red"): string {
   if (s[side].hp < 45) return "深呼吸しろ。ガードを固めて、次はカウンターで返せ。";
-  if (s[side].mental < 45) return cfg[side].catchphrase ? `大丈夫だ。「${cfg[side].catchphrase}」、忘れるな。` : "大丈夫だ、信じて行け。";
+  if (s[side].mental < 45) return cfg[side].catchphrase ? `大丈夫だ。「${cfg[side].catchphrase}」、忘れるな。` : "大丈夫だ。信じて行け。";
   return Math.random() < 0.5
     ? "次は作戦を変えるぞ。ボディから崩せ。"
     : "次はアッパーだ。顎を突き上げて主導権を取れ。";
@@ -796,7 +796,7 @@ function resolveDown(s: EngineState, ctx: StepCtx, getsUp: boolean): boolean {
 /**
  * ダウン中の声かけ。ダウン側セコンドだけが効き、メーター消費・
  * スローモーションなし。1回でメンタル約6〜12、合計上限+18・3回まで。
- * 合言葉と励ましの言葉は強く効く。
+ * 応援フレーズと励ましの言葉は強く効く。
  */
 export function applyDownSupport(
   s: EngineState, side: Side, text: string, cfg: Record<Side, CornerConfig>,
@@ -814,7 +814,7 @@ export function applyDownSupport(
   }
   const t = text.trim();
   let gain = 5 + Math.min(4, t.length * 0.22);
-  if ((cfg[side].catchphrase !== "" && t.includes(cfg[side].catchphrase)) || /合言葉/.test(t)) gain += 4;
+  if ((cfg[side].catchphrase && t.includes(cfg[side].catchphrase)) || /応援フレーズ/.test(t)) gain += 4;
   if (/立て|立てる|大丈夫|信じ|行ける|頑張|燃え|気合|まだ|起き/.test(t)) gain += 2.5;
   gain = Math.min(12, gain, DOWN_SUPPORT_MENTAL_CAP - s.downSupportMental);
   gain = Math.round(gain * 10) / 10;
@@ -1336,7 +1336,7 @@ export function advance(
             }
           } else {
             const shout = aiShout(s, cfg, aiSide);
-            const catchphraseShout = cfg[aiSide].catchphrase !== "" && shout.text.includes(cfg[aiSide].catchphrase);
+            const catchphraseShout = Boolean(cfg[aiSide].catchphrase) && shout.text.includes(cfg[aiSide].catchphrase);
             const res = applyOrder(s, aiSide, shout.tactic, tacticDurationSec(shout.text), catchphraseShout, cfg);
             if (res.drifted) {
               if (aiSide === "blue") ctx.summary.blueDrifted = true;
@@ -1356,7 +1356,7 @@ export function advance(
             if (res.buffState === "activated") {
               ctx.events.push({
                 kind: "commentary", corner: null, speaker: "実況",
-                text: `${aiLabel}セコンドの合言葉！${cfg[aiSide].museName}の次の一撃が1.35倍！`,
+                text: `${aiLabel}セコンドの応援フレーズ！${cfg[aiSide].museName}の次の一撃が1.35倍！`,
               });
             }
             // 既に相手の声でスローモーション中なら上書きしない（先の声が優先）
@@ -1454,9 +1454,9 @@ export function startNextRound(
   void cfg;
 }
 
-// ---------- リザルトの持ち主同士の挨拶（AIセコンド代役の返事） ----------
-// リザルトのやり取りはMuse同士ではなく持ち主同士。赤が本物の相手接続時は
-// 相手持ち主が自分の画面から送る。赤がAI代役のときだけ、AIセコンド代役が
+// ---------- リザルトのセコンド同士の挨拶（AIセコンド代役の返事） ----------
+// リザルトのやり取りはMuse同士ではなくセコンド同士。赤が本物の相手接続時は
+// 相手セコンドが自分の画面から送る。赤がAI代役のときだけ、AIセコンド代役が
 // 性格に合った短い返事を返す（再戦を聞かれたら応じる等）。定型のMuse同士
 // やり取りはもう生成しない。
 type GreetingIntent = "rematch" | "thanks" | "greeting" | "praise" | "goodbye" | "question" | "default";
@@ -1486,7 +1486,7 @@ const AI_SECOND_REPLIES: Record<string, Record<GreetingIntent, string[]>> = {
     greeting: ["お疲れさま。楽しめた？", "やあ、お疲れさま。次もよろしくね"],
     praise: ["ありがとう。そっちの読みも鋭かったよ", "ふふ、認めてくれるんだ。次は裏をかくよ"],
     goodbye: ["またね。次は見えない一手で", "バイバイ。次に会うのが楽しみだよ"],
-    question: ["答えは秘密。もう一回やれば見えるかも", "ふふ、いい質問。リングで答えるよ"],
+    question: ["答えはリングで見せよう", "ふふ、いい質問。リングで答えるよ"],
     default: ["うん、いい試合だったね", "受け取ったよ。次も楽しもう"],
   },
   craftsman: {
@@ -1531,7 +1531,7 @@ export function aiSecondGreetingReply(
 }
 
 // ---------- 古い部屋の自動掃除（判定だけ。DB操作は actions.ts） ----------
-// サーバーはホスト持ち主のスペースなので、放置部屋が無限に溜まらない
+// サーバーはホストのスペースなので、放置部屋が無限に溜まらない
 // ようにする。相手待ちのまま7日、試合終了後（および両コーナー参加中の
 // まま未開始のロビー）30日動きがなければ掃除対象。試合中・作戦会議中は
 // 絶対に対象外（例外の部屋は無い）。

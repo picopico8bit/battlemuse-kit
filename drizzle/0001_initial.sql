@@ -41,6 +41,7 @@ CREATE TABLE corners (
   pose_avatar_hash TEXT,
   pose_error TEXT,
   pose_started_at INTEGER,
+  pose_token_hash TEXT,
   wins INTEGER NOT NULL DEFAULT 0,
   losses INTEGER NOT NULL DEFAULT 0,
   draws INTEGER NOT NULL DEFAULT 0,
@@ -159,16 +160,19 @@ CREATE TABLE app_settings (
   partner_agent_task_id TEXT,
   partner_agent_started_at INTEGER,
   partner_agent_error TEXT,
+  partner_agent_token_hash TEXT,
   updated_at INTEGER NOT NULL
 );
 --> statement-breakpoint
 CREATE TABLE partner_impressions (
   room_id INTEGER NOT NULL DEFAULT 1,
   match_id INTEGER NOT NULL,
+  corner TEXT NOT NULL DEFAULT 'blue',
+  muse_name TEXT,
   text TEXT NOT NULL,
   chat_sent INTEGER NOT NULL DEFAULT 0,
   created_at INTEGER NOT NULL,
-  PRIMARY KEY (room_id, match_id)
+  PRIMARY KEY (room_id, match_id, corner)
 );
 --> statement-breakpoint
 CREATE TABLE owner_display_names (

@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { SafeAreaTopScrim, useSpaceViewer } from "@hatch/space-sdk/client";
+import { SafeAreaTopScrim } from "@hatch/space-sdk/client";
 import { actionFields } from "@hatch/space-sdk/fields" with { type: "macro" };
 import type { Actions } from "../../server/src/actions";
 import { api, type ApiResponse } from "./api";
 import { ChibiFace, ChibiFaceLarge, ChibiFigure, IsoArena, JollyFigure, type ArenaFighter, type ArenaPose, type ChibiVariant } from "./iso-arena";
+import { processPoseImage } from "./pose-image";
 
 const FIELDS = actionFields<typeof Actions>();
 
@@ -102,7 +103,7 @@ function HpBar({ side, corner, fighter }: { side: Side; corner: Corner; fighter:
   );
 }
 
-// ステータスは数字ではなくセグメントメーターで見せる。
+// ステータスは数字ではなくセグメントメーターで見せる（現行デザインの画風）。
 // 残量が少なくなると色が変わり、HP危機は点滅で分かる。減り・回復は
 // 幅の遷移で滑らかに見える（遅延でまとめて届いても跳ばない）。
 function StatMeter({ label, value, side, kind }: {
@@ -145,14 +146,14 @@ function StatMeter({ label, value, side, kind }: {
   );
 }
 
-// アバター未登録の選手はプレースホルダ表示になる。初期アバターは
-// 同梱せず、各Museが自分のアバターを登録して初めて顔が出る。
+// アバターは登録済みの画像だけを表示する。未登録はプレースホルダ。
 function avatarSrc(_side: Side, corner: Corner): string | null {
   return corner.avatarUrl;
 }
 
 // リング内ファイターは iso-arena.tsx の斜め視点ちびキャラで描く。
-// 性格ごとの汎用ちびキャラで、登録画像はロビー・リザルト等に出る。
+// 試合中は描画ドットの小さいミニキャラで戦い、登録済みコーナーは
+// 登録画像から拾った色・特徴が反映される。
 
 function AvatarThumb({ side, corner, className, grayscale }: {
   side: Side; corner: Corner; className: string; grayscale?: boolean;
@@ -191,236 +192,6 @@ function logStyle(line: LogLine): string {
   return "bg-white/5";
 }
 
-// 顔・ちびキャラ画像は白背景で来ることがあるので、背景を透明にして
-// リングに馴染ませる（内蔵生成・手動登録どちらも）。生成画像の「白」は
-// 純白でなく薄灰色の質感が付くことが多く、単純なしきい値だと四角い
-// 背景が残る。そこで四隅の平均色を背景色として読み取り、画像の縁から
-// つながっている背景だけを flood fill で消す。ただし距離だけでたどると
-// ヒゲ沿いに白い口元（クリーム色）まで漏れて半透明になり、青パネルが
-// 透けて口元が青灰色に滲む。そこで背景と同程度に色味の薄いピクセル
-// だけをたどり、色味のある毛色は壁にする。境界の半透明ピクセルは
-// 背景色の混ざりを逆算して抜き、さらに半透明の縁を1px締めるので
-// パネルの色が輪郭に滲まない。色背景（暗い・色味のある四隅）の
-// 画像はそのまま使う。切替の瞬間に白いカードが見えないよう、事前に
-// 処理してキャッシュする。
-const poseChromaCache = new Map<string, string>();
-const poseChromaPending = new Map<string, Promise<string | null>>();
-
-function processPoseImage(src: string): Promise<string | null> {
-  const cached = poseChromaCache.get(src);
-  if (cached) return Promise.resolve(cached);
-  const pending = poseChromaPending.get(src);
-  if (pending) return pending;
-  const task = new Promise<string | null>((resolve) => {
-    const img = new Image();
-    img.onload = () => {
-      try {
-        const scale = Math.min(1, 512 / Math.max(img.naturalWidth, img.naturalHeight));
-        const W = Math.max(1, Math.round(img.naturalWidth * scale));
-        const H = Math.max(1, Math.round(img.naturalHeight * scale));
-        const canvas = document.createElement("canvas");
-        canvas.width = W;
-        canvas.height = H;
-        const g = canvas.getContext("2d");
-        if (!g) { resolve(null); return; }
-        g.imageSmoothingEnabled = false; // ピクセルアートのドットをぼやかさない
-        g.drawImage(img, 0, 0, W, H);
-        const data = g.getImageData(0, 0, W, H);
-        const px = data.data;
-
-        // すでに透過済み（縁の大半が透明）ならそのまま
-        let borderTotal = 0;
-        let borderClear = 0;
-        for (let x = 0; x < W; x++) {
-          for (const y of [0, H - 1]) {
-            borderTotal++;
-            if ((px[(y * W + x) * 4 + 3] ?? 0) < 16) borderClear++;
-          }
-        }
-        for (let y = 0; y < H; y++) {
-          for (const x of [0, W - 1]) {
-            borderTotal++;
-            if ((px[(y * W + x) * 4 + 3] ?? 0) < 16) borderClear++;
-          }
-        }
-        if (borderClear > borderTotal * 0.6) {
-          poseChromaCache.set(src, src);
-          resolve(src);
-          return;
-        }
-
-        // 四隅 8x8 の平均色＝背景色。明るく色味の薄い背景だけを対象にする
-        // （睨み顔の紺背景・喜び顔の水色背景など色背景はそのまま）。
-        const patchAvg = (x0: number, y0: number): [number, number, number] => {
-          let r = 0, gg = 0, b = 0, n = 0;
-          for (let y = y0; y < Math.min(H, y0 + 8); y++) {
-            for (let x = x0; x < Math.min(W, x0 + 8); x++) {
-              const i = (y * W + x) * 4;
-              r += px[i] ?? 0; gg += px[i + 1] ?? 0; b += px[i + 2] ?? 0; n++;
-            }
-          }
-          return n ? [r / n, gg / n, b / n] : [255, 255, 255];
-        };
-        const cornerAvgs = [
-          patchAvg(0, 0), patchAvg(Math.max(0, W - 8), 0),
-          patchAvg(0, Math.max(0, H - 8)), patchAvg(Math.max(0, W - 8), Math.max(0, H - 8)),
-        ];
-        const isLightNeutral = ([r, gg, b]: [number, number, number]) =>
-          Math.min(r, gg, b) > 165 && Math.max(r, gg, b) - Math.min(r, gg, b) < 52;
-        if (!cornerAvgs.every(isLightNeutral)) {
-          poseChromaCache.set(src, src);
-          resolve(src);
-          return;
-        }
-        const bg: [number, number, number] = [
-          cornerAvgs.reduce((s, c) => s + c[0], 0) / 4,
-          cornerAvgs.reduce((s, c) => s + c[1], 0) / 4,
-          cornerAvgs.reduce((s, c) => s + c[2], 0) / 4,
-        ];
-        const distAt = (p: number): number => {
-          const i = p * 4;
-          const dr = (px[i] ?? 0) - bg[0];
-          const dg = (px[i + 1] ?? 0) - bg[1];
-          const db = (px[i + 2] ?? 0) - bg[2];
-          return Math.sqrt(dr * dr + dg * dg + db * db);
-        };
-        // 色味の強さ（最大チャンネル−最小チャンネル）。白背景はほぼ0、
-        // クリーム色の口元は40前後あるので、ここで背景と毛色を分ける。
-        const satAt = (p: number): number => {
-          const i = p * 4;
-          const r = px[i] ?? 0, gg = px[i + 1] ?? 0, b = px[i + 2] ?? 0;
-          return Math.max(r, gg, b) - Math.min(r, gg, b);
-        };
-        const bgSat = Math.max(bg[0], bg[1], bg[2]) - Math.min(bg[0], bg[1], bg[2]);
-        // 背景が色味を持つ場合（淡い青など）は、反対の色味（暖色の毛色）
-        // へ漏れないよう色味の向きも見る
-        const bgMean = (bg[0] + bg[1] + bg[2]) / 3;
-        const bgTint: [number, number, number] = [bg[0] - bgMean, bg[1] - bgMean, bg[2] - bgMean];
-        const bgTintLen = Math.sqrt(bgTint[0] ** 2 + bgTint[1] ** 2 + bgTint[2] ** 2);
-        const hueCompatible = (p: number): boolean => {
-          if (bgSat <= 20) return true;
-          const i = p * 4;
-          const r = px[i] ?? 0, gg = px[i + 1] ?? 0, b = px[i + 2] ?? 0;
-          const mean = (r + gg + b) / 3;
-          const tr = r - mean, tg = gg - mean, tb = b - mean;
-          const dot = tr * bgTint[0] + tg * bgTint[1] + tb * bgTint[2];
-          const len = Math.sqrt(tr * tr + tg * tg + tb * tb);
-          return dot >= -0.25 * len * bgTintLen;
-        };
-
-        // 縁から背景だけをたどる。背景色そのもの（距離28未満）か、
-        // 背景と同程度に色味が薄く明るいピクセルだけを通す。色味の
-        // ある毛色・口元は壁になるので、ヒゲ沿いに内側へ漏れない。
-        const PASS = 118;
-        const passable = (p: number): boolean => {
-          const d = distAt(p);
-          if (d < 28) return true;
-          if (d >= PASS) return false;
-          const i = p * 4;
-          const minChannel = Math.min(px[i] ?? 0, px[i + 1] ?? 0, px[i + 2] ?? 0);
-          return satAt(p) <= bgSat + 16 && minChannel > 150 && hueCompatible(p);
-        };
-        const visited = new Uint8Array(W * H);
-        const stack: number[] = [];
-        const pushIfBg = (p: number) => {
-          if (!visited[p] && passable(p)) {
-            visited[p] = 1;
-            stack.push(p);
-          }
-        };
-        for (let x = 0; x < W; x++) { pushIfBg(x); pushIfBg((H - 1) * W + x); }
-        for (let y = 0; y < H; y++) { pushIfBg(y * W); pushIfBg(y * W + W - 1); }
-        while (stack.length > 0) {
-          const p = stack.pop() ?? 0;
-          const x = p % W;
-          const y = (p - x) / W;
-          if (x > 0) pushIfBg(p - 1);
-          if (x < W - 1) pushIfBg(p + 1);
-          if (y > 0) pushIfBg(p - W);
-          if (y < H - 1) pushIfBg(p + W);
-        }
-
-        // 背景ピクセルの不透明度を決める。色味の薄いピクセル（背景の
-        // 質感・白フチ）は距離が大きくても透明寄りに、色味のある
-        // ピクセル（キャラの色）はすぐ不透明にする。半透明の境界は
-        // 背景色の混ざりを抜いて色かぶりを消す。
-        for (let p = 0; p < W * H; p++) {
-          if (!visited[p]) continue;
-          const i = p * 4;
-          const d = distAt(p);
-          const s = Math.max(0, Math.min(1, (satAt(p) - (bgSat + 8)) / 24));
-          const lo = 64 - 54 * s;
-          const span = 44 - 10 * s;
-          const a = Math.max(0, Math.min(1, (d - lo) / span));
-          if (a <= 0) {
-            px[i + 3] = 0;
-          } else if (a < 1) {
-            px[i] = Math.max(0, Math.min(255, ((px[i] ?? 0) - (1 - a) * bg[0]) / a));
-            px[i + 1] = Math.max(0, Math.min(255, ((px[i + 1] ?? 0) - (1 - a) * bg[1]) / a));
-            px[i + 2] = Math.max(0, Math.min(255, ((px[i + 2] ?? 0) - (1 - a) * bg[2]) / a));
-            px[i + 3] = Math.round(a * (px[i + 3] ?? 255));
-          }
-        }
-        // 半透明の縁だけを1px締める（チョーク）。不透明なヒゲや輪郭は
-        // 削らず、パネルの色が透ける半透明の滲みだけを落とす。
-        const alphaBefore = new Uint8ClampedArray(W * H);
-        for (let p = 0; p < W * H; p++) alphaBefore[p] = px[p * 4 + 3] ?? 255;
-        for (let y = 0; y < H; y++) {
-          for (let x = 0; x < W; x++) {
-            const p = y * W + x;
-            const a = alphaBefore[p] ?? 255;
-            if (a >= 245) continue;
-            let minNeighbor = a;
-            if (x > 0) minNeighbor = Math.min(minNeighbor, alphaBefore[p - 1] ?? 255);
-            if (x < W - 1) minNeighbor = Math.min(minNeighbor, alphaBefore[p + 1] ?? 255);
-            if (y > 0) minNeighbor = Math.min(minNeighbor, alphaBefore[p - W] ?? 255);
-            if (y < H - 1) minNeighbor = Math.min(minNeighbor, alphaBefore[p + W] ?? 255);
-            px[p * 4 + 3] = minNeighbor;
-          }
-        }
-        g.putImageData(data, 0, 0);
-
-        // 透明な余白を切り落としてキャラを大きく見せる
-        let minX = W, minY = H, maxX = -1, maxY = -1;
-        for (let y = 0; y < H; y++) {
-          for (let x = 0; x < W; x++) {
-            if ((px[(y * W + x) * 4 + 3] ?? 0) > 12) {
-              if (x < minX) minX = x;
-              if (x > maxX) maxX = x;
-              if (y < minY) minY = y;
-              if (y > maxY) maxY = y;
-            }
-          }
-        }
-        let url: string;
-        if (maxX >= minX && maxY >= minY && (minX > 2 || minY > 2 || maxX < W - 3 || maxY < H - 3)) {
-          const pad = 3;
-          const cx = Math.max(0, minX - pad);
-          const cy = Math.max(0, minY - pad);
-          const cw = Math.min(W, maxX + pad + 1) - cx;
-          const ch = Math.min(H, maxY + pad + 1) - cy;
-          const trimmed = document.createElement("canvas");
-          trimmed.width = cw;
-          trimmed.height = ch;
-          const tg = trimmed.getContext("2d");
-          if (!tg) { resolve(null); return; }
-          tg.imageSmoothingEnabled = false;
-          tg.drawImage(canvas, cx, cy, cw, ch, 0, 0, cw, ch);
-          url = trimmed.toDataURL("image/png");
-        } else {
-          url = canvas.toDataURL("image/png");
-        }
-        poseChromaCache.set(src, url);
-        resolve(url);
-      } catch { resolve(null); }
-    };
-    img.onerror = () => resolve(null);
-    img.src = src;
-  });
-  poseChromaPending.set(src, task);
-  return task;
-}
-
 // 顔アップ表示: 生成顔（睨み／喜び／ボコボコ）→アバター顔寄せ→
 // 描画ちびキャラ顔（代役・生成中・失敗時）の順。カットイン・リザルトで
 // 共用する。生成顔は右向きで作られるので、赤は反転して左向きにする
@@ -434,9 +205,7 @@ function FaceImage({ side, corner, variant, mood, size }: {
     : mood === "win" ? corner.faceUrls.win
     : mood === "lose" ? corner.faceUrls.lose
     : corner.faceUrls.glare;
-  const avatarFallback = usable
-    ? corner.avatarUrl
-    : null;
+  const avatarFallback = usable ? corner.avatarUrl : null;
   const [imgSrc, setImgSrc] = useState<string | null>(null);
   const [isGenerated, setIsGenerated] = useState(false);
   useEffect(() => {
@@ -496,7 +265,7 @@ function FaceImage({ side, corner, variant, mood, size }: {
   );
 }
 
-// 電撃ライン（カットイン帯の上下を走る）。
+// 電撃ライン（カットイン帯の上下を走る）。参照画像の構図だけ再現する。
 function ElectricLine({ core, glow, className }: { core: string; glow: string; className: string }) {
   const pts = "0,13 26,7 50,15 76,5 102,12 130,6 156,14 184,7 212,13 240,5 268,12 296,6 324,14 352,7 390,11";
   const pts2 = "0,16 34,11 64,17 96,10 128,16 164,10 198,16 232,10 266,16 300,10 334,16 390,12";
@@ -690,13 +459,13 @@ function poseStatusText(corner: Corner): string {
   }
 }
 
-// セコンド名（表示名）と合言葉は持ち主本人が導入画面で入力する
+// セコンド名（表示名）と応援フレーズはセコンド本人が導入画面で入力する
 // （Museは書けない）。それ以外のコーナー情報（Muse名・性格・顔画像）は閲覧のみで、
-// Muse本人がアクション経由で登録する。関係性プロフィールは本文を
+// Muse本人がアクション経由で登録する。話し方メモは本文を
 // 誰にも表示せず、登録有無だけ見せる（サーバーからも本文は返らない）。
 function displayNameInitial(ownerName: string): string | null {
   const v = ownerName.trim();
-  if (!v || v === "表示名未入力" || v === "未参加" || v === "持ち主"
+  if (!v || v === "表示名未入力" || v === "未参加"
     || v === "AIセコンド（代役）") return null;
   return v;
 }
@@ -737,7 +506,7 @@ function DisplayNameEditor({ initial }: { initial: string | null }) {
           <input
             aria-label="セコンド名"
             className="arcade-input min-w-0 flex-1 px-3 py-1.5 text-sm"
-            placeholder="例: あだ名・表示名"
+            placeholder="例: リングネーム"
             value={draft}
             {...FIELDS.setOwnerDisplayName.displayName}
             onChange={(e) => { setDraft(e.target.value); setSaved(false); }}
@@ -752,7 +521,7 @@ function DisplayNameEditor({ initial }: { initial: string | null }) {
         </span>
       </label>
       <p className="text-[11px] leading-snug text-[var(--dim)]">
-        相手に見える名前。本名じゃなくてOK。Museは入れられないので、自分で入れてね。
+        試合で使うニックネーム。Museは入れられないので、自分で入れてね。
       </p>
       {error && <p role="alert" className="text-xs font-bold text-[#ffb3ab]">{error}</p>}
       {saved && !error && <p role="status" className="text-xs font-bold text-[#ffd75e]">保存したよ</p>}
@@ -760,7 +529,7 @@ function DisplayNameEditor({ initial }: { initial: string | null }) {
   );
 }
 
-// コーナー情報は、セコンド名と合言葉だけ持ち主本人が入力でき、それ以外は閲覧のみ。
+// コーナー情報は、セコンド名と応援フレーズだけセコンド本人が入力でき、それ以外は閲覧のみ。
 function CornerProfileView({ title, side, corner }: {
   title: string; side: Side; corner: Corner;
 }) {
@@ -785,7 +554,7 @@ function CornerProfileView({ title, side, corner }: {
           <div className="text-sm font-bold">{title}</div>
           <p className="mt-0.5 text-[11px] leading-snug text-[var(--dim)]">
             {corner.registered ? "登録済み" : "登録待ち"}・{corner.mine
-              ? "セコンド名と合言葉はあなたが入力、他はMuse本人が書きます"
+              ? "セコンド名と応援フレーズはあなたが入力、他はMuse本人が書きます"
               : "閲覧のみ（Muse本人が書きます）"}
           </p>
         </div>
@@ -798,10 +567,7 @@ function CornerProfileView({ title, side, corner }: {
       ) : row("セコンド名", corner.ownerName)}
       {row("Muse", corner.museName)}
       {row("性格・口調", `${corner.personalityLabel}／${corner.tone}`)}
-      {corner.catchphrase ? row(corner.mine ? "合言葉（あなたが入力）" : "合言葉", corner.catchphrase) : null}
-      {row("持ち主との関係性", corner.relationshipRegistered
-        ? "登録済み（本文は非表示）"
-        : "未登録（Muse本人が書きます）")}
+      {corner.catchphrase ? row(corner.mine ? "応援フレーズ（あなたが入力）" : "応援フレーズ", corner.catchphrase) : null}
       <div className="space-y-1.5 rounded-[10px] bg-black/25 p-2.5">
         <p className="text-xs font-bold">顔・ちびキャラ</p>
         <p className="text-[11px] leading-snug text-[var(--dim)]" role="status">
@@ -832,7 +598,7 @@ function CornerProfileView({ title, side, corner }: {
 }
 
 // ---------- 導入画面（部屋作成・入室時） ----------
-// セコンド名と合言葉は持ち主本人がここで入力する（Museは書けない）。
+// セコンド名と応援フレーズはセコンド本人がここで入力する（Museは書けない）。
 // 自分のMuseのアバター（顔・ちび全身）もここで読み込んで確認できる。
 // 入力済みの人は初期値が入った確認画面になり、そのまま進める。
 function IntroScreen({ roomId, side, corner, intro, onSaved }: {
@@ -843,7 +609,7 @@ function IntroScreen({ roomId, side, corner, intro, onSaved }: {
   onSaved: (state: FullState) => void;
 }) {
   const initialName = intro.displayName ?? displayNameInitial(corner.ownerName) ?? "";
-  // 合言葉が未入力の間は、今のコーナーの値を初期値として見せて
+  // 応援フレーズが未入力の間は、今のコーナーの値を初期値として見せて
   // そのまま確認・保存できるようにする。
   const initialCatchphrase = intro.catchphrase ?? corner.catchphrase ?? "";
   const [nameDraft, setNameDraft] = useState(initialName);
@@ -868,7 +634,7 @@ function IntroScreen({ roomId, side, corner, intro, onSaved }: {
     const displayName = nameDraft.trim();
     const catchphrase = catchDraft.trim();
     setNameError(displayName ? "" : "セコンド名を入力してね");
-    setCatchError(catchphrase ? "" : "合言葉を入力してね");
+    setCatchError(catchphrase ? "" : "応援フレーズを入力してね");
     if (!displayName || !catchphrase) return;
     save.mutate({ displayName, catchphrase });
   };
@@ -892,8 +658,8 @@ function IntroScreen({ roomId, side, corner, intro, onSaved }: {
       </p>
       <p className="text-center text-[13px] leading-relaxed text-[#e8d5ae]">
         {alreadySet
-          ? "すでに登録済みだよ。確認だけして進める。変えたければ書き換えてね。"
-          : "試合の前に、セコンド名と合言葉を決めよう。"}
+          ? "すでに設定済みだよ。確認だけして進める。変えたければ書き換えてね。"
+          : "試合の前に、セコンド名と応援フレーズを決めよう。"}
       </p>
 
       <div className="mt-3 rounded-[12px] bg-black/25 p-3" aria-label="自分のMuseのアバター確認">
@@ -931,7 +697,7 @@ function IntroScreen({ roomId, side, corner, intro, onSaved }: {
         </p>
         {!corner.registered && (
           <p className="mt-1 text-center text-[12px] leading-relaxed text-[#cbb28a]">
-            Muse名や顔は相棒Muse本人が登録します。セコンド名と合言葉は先に入れておけるよ。
+            Muse名や顔は相棒Muse本人が登録します。セコンド名と応援フレーズは先に入れておけるよ。
           </p>
         )}
         <div className="mt-2 grid grid-cols-4 gap-1.5">
@@ -961,20 +727,20 @@ function IntroScreen({ roomId, side, corner, intro, onSaved }: {
           <input
             aria-label="セコンド名"
             className="arcade-input mt-1 w-full px-3 py-2 text-base"
-            placeholder="例: あだ名・表示名"
+            placeholder="例: リングネーム"
             value={nameDraft}
             {...FIELDS.setOwnerIntro.displayName}
             onChange={(e) => { setNameDraft(e.target.value); setNameError(""); }}
           />
           <span className="mt-1 block text-[11px] font-normal leading-snug text-[#cbb28a]">
-            相手に見える名前。本名じゃなくてOK。
+            試合で使うニックネームでOK。
           </span>
         </label>
         {nameError && <p role="alert" className="text-xs font-bold text-[#ffb3ab]">{nameError}</p>}
         <label className="block text-sm font-bold text-[#ffd75e]">
-          合言葉
+          応援フレーズ
           <input
-            aria-label="合言葉"
+            aria-label="応援フレーズ"
             className="arcade-input mt-1 w-full px-3 py-2 text-base"
             placeholder="例: 行くぞ、相棒！"
             value={catchDraft}
@@ -983,8 +749,8 @@ function IntroScreen({ roomId, side, corner, intro, onSaved }: {
           />
         </label>
         <p className="rounded-[10px] border-2 border-[#f5b93f]/70 bg-[#f5b93f]/10 px-3 py-2 text-[13px] leading-relaxed text-[#fff8ea]">
-          いざという時に合言葉で君のMuseを鼓舞しよう！
-          試合中に合言葉を叫ぶ（打つ）と、次の一撃が1.35倍に強くなるよ（20秒に1回）。
+          いざという時に応援フレーズで君のMuseを鼓舞しよう！
+          試合中に応援フレーズを叫ぶ（打つ）と、次の一撃が1.35倍に強くなるよ（20秒に1回）。
           短くて叫びやすい言葉がおすすめ。
         </p>
         {catchError && <p role="alert" className="text-xs font-bold text-[#ffb3ab]">{catchError}</p>}
@@ -1083,13 +849,17 @@ function mergePartial(oldState: FullState, next: FullState): FullState {
     standins: next.standins.length > 0 ? next.standins : oldState.standins,
     // 試合中の差分応答では感想を読まない（null）ので前回分を保持する。
     partnerImpression: next.partnerImpression ?? oldState.partnerImpression ?? null,
+    impressions: {
+      blue: next.impressions?.blue ?? oldState.impressions?.blue ?? null,
+      red: next.impressions?.red ?? oldState.impressions?.red ?? null,
+    },
   };
 }
 type ArenaEventData = FullState["events"][number];
 
 // 直近の試合状態をタブ内に控えておく。WebView の再読み込みが起きても
 // 「リングを準備中…」に戻らず、リングを即表示して裏で最新を取り直す。
-const STATE_CACHE_KEY = "battlemuse-last-state-v3";
+const STATE_CACHE_KEY = "muse-boxing-last-state-v3";
 function loadCachedState(roomId: number): FullState | undefined {
   try {
     const raw = window.sessionStorage.getItem(`${STATE_CACHE_KEY}-${roomId}`);
@@ -1106,6 +876,17 @@ function loadCachedState(roomId: number): FullState | undefined {
       ...(parsed as FullState),
       intro: parsed.intro ?? { displayName: null, catchphrase: null },
       partnerImpression: parsed.partnerImpression ?? null,
+      // 旧キャッシュ（感想が持ち主側のMuse分だけの版）でも壊れないよう補う
+      impressions: parsed.impressions ?? {
+        blue: parsed.partnerImpression
+          ? { ...parsed.partnerImpression, corner: "blue", museName: null }
+          : null,
+        red: null,
+      },
+      history: parsed.history.map((h) => ({
+        ...h,
+        impressions: h.impressions ?? { blue: h.impression ?? null, red: null },
+      })),
       events: [],
       partial: false,
       shoutReply: null,
@@ -1129,7 +910,6 @@ function saveCachedState(s: FullState) {
 
 export function App() {
   const queryClient = useQueryClient();
-  const viewer = useSpaceViewer();
   // 部屋制: 最初は部屋一覧。部屋に入るとその部屋の試合だけを表示する。
   const [selectedRoomId, setSelectedRoomId] = useState<number | null>(null);
   const roomIdRef = useRef<number | null>(null);
@@ -1158,7 +938,7 @@ export function App() {
   const [orderError, setOrderError] = useState("");
   const [typing, setTyping] = useState(false);
   const [typingDenied, setTypingDenied] = useState(false);
-  // リザルトの持ち主同士の挨拶（手入力／音声は認識結果を確認してから送信）
+  // リザルトのセコンド同士の挨拶（手入力／音声は認識結果を確認してから送信）
   const [greetingDraft, setGreetingDraft] = useState("");
   const [greetingListening, setGreetingListening] = useState(false);
   const [greetingStarting, setGreetingStarting] = useState(false);
@@ -1171,14 +951,14 @@ export function App() {
   // 画面は試合の流れ（ロビー→作戦会議→対戦→リザルト）で決まる。
   // 設定・登録内容／実況ログだけ、ロビーとリザルトから開ける寄り道。
   const [view, setView] = useState<"settings" | "log" | null>(null);
-  // 部屋作成・入室直後の導入画面（セコンド名・合言葉・アバター確認）。
+  // 部屋作成・入室直後の導入画面（セコンド名・応援フレーズ・アバター確認）。
   // ロビーで自分のコーナーがある間だけ表示し、保存でロビーへ進む。
   const [introRoomId, setIntroRoomId] = useState<number | null>(null);
   const [chaining, setChaining] = useState(false);
   const [downResult, setDownResult] = useState<{ side: Side; ko: boolean; until: number } | null>(null);
-  const [gongOn, setGongOn] = useState(() => loadToggle("battlemuse-gong", true));
-  const [ttsOn, setTtsOn] = useState(() => loadToggle("battlemuse-tts", false));
-  const [bgmOn, setBgmOn] = useState(() => loadToggle("battlemuse-bgm", true));
+  const [gongOn, setGongOn] = useState(() => loadToggle("muse-boxing-gong", true));
+  const [ttsOn, setTtsOn] = useState(() => loadToggle("muse-boxing-tts", false));
+  const [bgmOn, setBgmOn] = useState(() => loadToggle("muse-boxing-bgm", true));
   const [audioReady, setAudioReady] = useState(false);
   const logRef = useRef<HTMLDivElement>(null);
   const anchorRef = useRef<Anchor | null>(null);
@@ -1233,7 +1013,9 @@ export function App() {
     queryKey: ["rooms"],
     queryFn: () => api.listRooms({}),
     enabled: selectedRoomId === null,
-    refetchInterval: selectedRoomId === null ? 4000 : false,
+    // 公開ゲストには部屋一覧を返さないので、定期取得はしない
+    refetchInterval: (query) =>
+      selectedRoomId === null && !query.state.data?.isGuest ? 4000 : false,
   });
   const firstFetchRef = useRef<Set<number>>(new Set());
   const state = useQuery({
@@ -1268,7 +1050,7 @@ export function App() {
       // 試合中は tick（350ms間隔・差分応答）が同期の主役。定期取得は
       // tickが止まったときの保険に落として二重の往復をなくす。
       if (m.phase === "fighting" || m.phase === "corner_time") return m.paused ? 1500 : 6000;
-      // リザルトでは持ち主同士の挨拶が届くので少し速く取り直す
+      // リザルトではセコンド同士の挨拶が届くので少し速く取り直す
       if (m.phase === "finished") return 2500;
       return 5000;
     },
@@ -1757,7 +1539,7 @@ export function App() {
     onSuccess: (d) => {
       apply(d);
       setNotice(d.settings.partnerAutoJoin
-        ? "内蔵AIセリフON。試合中は相棒Museがすぐ喋る"
+        ? "内蔵AIセリフON。試合中は俺がすぐ喋る"
         : "内蔵AIセリフOFF。セリフは定型に戻る");
     },
     onError: fail,
@@ -1787,7 +1569,7 @@ export function App() {
       if (d.deleted || !d.state) {
         queryClient.setQueryData(["rooms"], d);
         leaveRoom();
-        setNotice("両コーナーの持ち主がいなくなったので、部屋を片付けた（戦績・登録は残ってる）");
+        setNotice("両コーナーのセコンドがいなくなったので、部屋を片付けた（戦績・登録は残ってる）");
         return;
       }
       apply(d.state);
@@ -1802,7 +1584,7 @@ export function App() {
     }),
     onSuccess: (d) => {
       setRoomNameDraft("");
-      // 部屋を作ったらまず導入画面（セコンド名・合言葉・アバター確認）
+      // 部屋を作ったらまず導入画面（セコンド名・応援フレーズ・アバター確認）
       enterRoom(d.room.id, d, d.match.phase === "lobby");
       setNotice("");
     },
@@ -1811,7 +1593,7 @@ export function App() {
   const joinCorner = useMutation({
     mutationFn: (v: { roomId: number; corner: Side }) => api.joinCorner(v),
     onSuccess: (d) => {
-      // コーナーに入ったらまず導入画面（セコンド名・合言葉・アバター確認）
+      // コーナーに入ったらまず導入画面（セコンド名・応援フレーズ・アバター確認）
       enterRoom(d.room.id, d, d.match.phase === "lobby");
       setNotice("");
     },
@@ -1823,7 +1605,7 @@ export function App() {
       if (d.deleted || !d.state) {
         queryClient.setQueryData(["rooms"], d);
         leaveRoom();
-        setNotice("両コーナーの持ち主が抜けたので、部屋を片付けた（戦績・登録は残ってる）");
+        setNotice("両コーナーのセコンドが抜けたので、部屋を片付けた（戦績・登録は残ってる）");
         return;
       }
       apply(d.state);
@@ -2024,29 +1806,56 @@ export function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [phase]);
 
-  // 試合後の最後のセリフと感想: 青コーナーのMuse本人のエージェントが間に合えば本物、
-  // 間に合わなければ内蔵AIが補う（リザルト表示のみ）。
+  // 試合後の最後のセリフと感想（コーナーごと）: そのMuse本人が
+  // 間に合えば本物、間に合わなければ内蔵AIがそのコーナーの性格・
+  // 口調で補う（リザルト表示のみ）。補完を起こすのは自分の
+  // コーナー分と、持ち主のいないAI代役コーナー分だけ。相手の
+  // コーナー分は相手の画面（と相手Muse本人）に任せる。
   const postmatchAgentStatus = data?.settings.partnerAgentStatus;
   const postmatchSettingsOn = data?.settings.partnerAutoJoin ?? false;
-  const hasBluePostmatch = (data?.logs ?? []).some(
-    (l) => l.kind === "postmatch" && l.corner === "blue",
-  );
-  const hasImpression = data?.partnerImpression?.matchId === matchId;
+  const postmatchTargets = (["blue", "red"] as Side[])
+    .filter((side) => {
+      const corner = data?.corners[side];
+      if (!corner || !corner.registered) return false;
+      if (corner.mode !== "connected" && corner.mode !== "owner"
+        && corner.mode !== "ai_standin") return false;
+      const mine = myCornerNow === side;
+      if (!mine && corner.mode !== "ai_standin") return false;
+      if (!mine && myCornerNow !== "blue" && myCornerNow !== "red") return false;
+      // 持ち主側のMuse（青）は内蔵AIセリフ設定に従う
+      if (side === "blue" && data?.room.hostBlue && !postmatchSettingsOn) return false;
+      const hasLine = (data?.logs ?? []).some(
+        (l) => l.kind === "postmatch" && l.corner === side,
+      );
+      const hasImpression = data?.impressions?.[side]?.matchId === matchId;
+      return !(hasLine && hasImpression);
+    })
+    .map((side) => {
+      // 本人が送る猶予: 持ち主側のMuseは自動参加エージェント待ち、その他の
+      // 実在コーナーは持ち主が自分のMuseに頼む時間を置く。
+      // AI代役は本人がいないのですぐ補う。
+      const isHostSide = side === "blue" && data?.room.hostBlue;
+      const delayMs = data?.corners[side].mode === "ai_standin"
+        ? 800
+        : isHostSide
+          ? (postmatchAgentStatus === "active" || postmatchAgentStatus === "starting"
+            ? 12_000 : 800)
+          : 30_000;
+      return { side, delayMs };
+    });
+  const postmatchTargetKey = postmatchTargets
+    .map((t) => `${t.side}:${t.delayMs}`).join(",");
   useEffect(() => {
     if (phase !== "finished" || matchId === undefined || matchId < 1) return;
-    if (selectedRoomId === null || !postmatchSettingsOn || myCornerNow !== "blue") return;
-    if (hasBluePostmatch && hasImpression) return;
-    const delayMs = postmatchAgentStatus === "active" || postmatchAgentStatus === "starting"
-      ? 12_000
-      : 800;
-    const id = window.setTimeout(() => {
-      void api.generatePartnerPostmatch({ roomId: selectedRoomId, matchId })
+    if (selectedRoomId === null || postmatchTargets.length === 0) return;
+    const ids = postmatchTargets.map((t) => window.setTimeout(() => {
+      void api.generatePostmatch({ roomId: selectedRoomId, corner: t.side, matchId })
         .then((res) => { apply(res.state); })
         .catch(() => { /* 感想待ち表示のまま。試合は終わっている */ });
-    }, delayMs);
-    return () => window.clearTimeout(id);
+    }, t.delayMs));
+    return () => ids.forEach((id) => window.clearTimeout(id));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [phase, matchId, postmatchSettingsOn, postmatchAgentStatus, hasBluePostmatch, hasImpression, myCornerNow]);
+  }, [phase, matchId, postmatchTargetKey, selectedRoomId]);
 
   // ログ新着: 相手側の叫び・返しはリング内吹き出し、自分側の解釈は返事ウィンドウへ
   useEffect(() => {
@@ -2104,7 +1913,7 @@ export function App() {
     for (const l of spoken) {
       const side = l.corner as Side;
       if (l.kind === "line" || l.kind === "ai_line") {
-        // 本物／内蔵AIのセリフ: 自分の選手は返事ウィンドウだけに
+        // 本物／内蔵AIのセリフ: 自分の選手（持ち主側のMuse）は返事ウィンドウだけに
         // 大きく出し、リング上の吹き出しは出さない。相手選手は従来どおり
         // 吹き出し（長め・金色）。直前に叫んだ指示があればその返事と
         // して読める形にする。試合時計・動き・BGMには触らない。
@@ -2207,6 +2016,51 @@ export function App() {
     const myRecord = roomsQuery.data?.myRecord;
     const myDisplayName = roomsQuery.data?.myDisplayName ?? null;
     const canWrite = roomsQuery.data?.canWrite ?? false;
+    // 公開リンクのゲスト（identityなし）には本編の部屋一覧・部屋作成・
+    // 相手待ち・観戦を出さない（サーバーも部屋を返さない）。立場が
+    // 分かる前（初回読み込み中・取得失敗）も同じ案内にして、ゲストに
+    // 本編の画面が一瞬でも見えないようにする。
+    if (!roomsQuery.data || roomsQuery.data.isGuest) {
+      return (
+        <div className="arcade-bg min-h-[100dvh] text-[#fff8ea]">
+          <SafeAreaTopScrim backgroundColor="#171008" />
+          <main className="mx-auto w-full max-w-[520px] px-[10px] pb-safe pt-2">
+            <div className="pb-28">
+              <section aria-label="案内" className="arcade-panel px-3 py-3.5">
+                <div className="proto-title">BATTLEMUSE</div>
+                <p className="proto-subtitle">声か文字で叫んで、相棒を勝たせよう</p>
+                <p className="mt-3 text-[13px] leading-relaxed text-[#e8d5ae]">
+                  2人のセコンドが声か文字で指示を叫び、それぞれの相棒Muse同士がリングで戦うゲームだよ。
+                </p>
+                <p className="mt-3 rounded-[10px] border-2 border-[#f5b93f]/70 bg-[#f5b93f]/10 px-3 py-2 text-[12.5px] leading-relaxed text-[#fff8ea]" role="note">
+                  公開リンクでは部屋一覧は表示されません。本編は、Museのスペース共有で招待された人向けです。
+                </p>
+                {!roomsQuery.data && roomsQuery.isPending && (
+                  <p className="mt-2 text-center text-xs text-[#cbb28a]">読み込み中…</p>
+                )}
+                {!roomsQuery.data && roomsQuery.isError && (
+                  <div className="mt-2 text-center">
+                    <p className="text-xs text-[#e8d5ae]">読み込みに失敗したよ</p>
+                    <button
+                      type="button"
+                      onClick={() => roomsQuery.refetch()}
+                      className="arcade-btn-sub mt-1.5 px-3 py-1.5 text-[13px]"
+                      aria-label="もう一度読み込む"
+                    >
+                      もう一度読み込む
+                    </button>
+                  </div>
+                )}
+              </section>
+              <div className="crowdnote">
+                <JollyFigure label="観客のJolly" />
+                <span>観客はみんなJolly。声援ももふもふ。</span>
+              </div>
+            </div>
+          </main>
+        </div>
+      );
+    }
     const joinable = (r: RoomSummary, side: Side) => {
       const c = r[side];
       const other = r[side === "blue" ? "red" : "blue"];
@@ -2224,42 +2078,46 @@ export function App() {
             <section aria-label="部屋一覧" className="arcade-panel px-3 py-2.5">
               <div className="proto-title">BATTLEMUSE</div>
               <p className="proto-subtitle">声か文字で叫んで、相棒を勝たせよう</p>
-              <p className="text-center text-[13px] leading-relaxed text-[#e8d5ae]">
-                部屋を作ると青コーナーに入って相手待ち。まず導入画面でセコンド名と合言葉を入れて、相棒のアバターを確認しよう。
-              </p>
-              <label className="mt-2 block text-xs text-[#cbb28a]">部屋の名前（空欄でもOK）
-                <input
-                  aria-label="部屋の名前"
-                  className="arcade-input mt-1 w-full px-3 py-1.5 text-sm"
-                  placeholder="例: 週末の対戦部屋"
-                  value={roomNameDraft}
-                  {...FIELDS.createRoom.name}
-                  onChange={(e) => setRoomNameDraft(e.target.value)}
-                />
-              </label>
-              <div className="mt-2 grid grid-cols-2 gap-2">
-                <button
-                  type="button"
-                  disabled={!canWrite || createRoom.isPending}
-                  onClick={() => createRoom.mutate({ vsAi: false })}
-                  className="arcade-btn px-2 py-2 text-[15px] disabled:opacity-40"
-                >
-                  部屋を作って待つ
-                </button>
-                <button
-                  type="button"
-                  disabled={!canWrite || createRoom.isPending}
-                  onClick={() => createRoom.mutate({ vsAi: true })}
-                  className="arcade-btn-sub px-2 py-2 text-[15px] disabled:opacity-40"
-                >
-                  AI代役と遊ぶ
-                </button>
-              </div>
+              {canWrite && (
+                <>
+                <p className="text-center text-[13px] leading-relaxed text-[#e8d5ae]">
+                  部屋を作ると青コーナーに入って相手待ち。まず導入画面でセコンド名と応援フレーズを入れて、相棒のアバターを確認しよう。
+                </p>
+                <label className="mt-2 block text-xs text-[#cbb28a]">部屋の名前（空欄でもOK）
+                  <input
+                    aria-label="部屋の名前"
+                    className="arcade-input mt-1 w-full px-3 py-1.5 text-sm"
+                    placeholder="例: 週末の対戦部屋"
+                    value={roomNameDraft}
+                    {...FIELDS.createRoom.name}
+                    onChange={(e) => setRoomNameDraft(e.target.value)}
+                  />
+                </label>
+                <div className="mt-2 grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    disabled={!canWrite || createRoom.isPending}
+                    onClick={() => createRoom.mutate({ vsAi: false })}
+                    className="arcade-btn px-2 py-2 text-[15px] disabled:opacity-40"
+                  >
+                    部屋を作って待つ
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!canWrite || createRoom.isPending}
+                    onClick={() => createRoom.mutate({ vsAi: true })}
+                    className="arcade-btn-sub px-2 py-2 text-[15px] disabled:opacity-40"
+                  >
+                    AI代役と遊ぶ
+                  </button>
+                </div>
+                </>
+              )}
               {!canWrite && roomsQuery.data && (
-                <p className="mt-2 text-center text-xs text-[#e8d5ae]">観戦のみの立場。部屋には入って見られるよ</p>
+                <p className="mt-2 text-center text-xs text-[#e8d5ae]">観戦のみの立場。部屋には入って見られるよ。</p>
               )}
               <p className="mt-2 text-center text-[11px] leading-relaxed text-[#cbb28a]">
-                放置部屋は自動で片付きます（相手待ち7日／試合終了後30日）。両コーナーの持ち主が抜けたらその場で消えます。戦績・登録は残ります。
+                放置部屋は自動で片付きます（相手待ち7日／試合終了後30日）。両コーナーのセコンドが抜けたらその場で消えます。戦績・登録は残ります。
               </p>
               {notice && (
                 <p role="status" className="mt-2 rounded-[10px] bg-[#f5b93f]/15 px-3 py-2 text-center text-sm font-bold text-[#ffd75e]">{notice}</p>
@@ -2471,7 +2329,7 @@ export function App() {
   const foeCorner: Side = myCorner === "red" ? "blue" : "red";
   const isOwner = match.isOwner;
   const myCorners = match.myCorners.filter((c): c is Side => c === "blue" || c === "red");
-  const isHostBlueRoom = data.room.hostBlue; // 青コーナーがホスト持ち主側のMuseの部屋
+  const isHostBlueRoom = data.room.hostBlue; // 青コーナーが持ち主側のMuse本人の部屋
   const live = match.phase === "fighting" || match.phase === "corner_time";
   const prematch = match.phase === "prematch";
   const cornerTime = match.phase === "corner_time";
@@ -2525,7 +2383,7 @@ export function App() {
     - (slowmoByMe ? SECOND_TIME_DRAIN_PER_REAL_SEC * (elapsedSinceAnchor / 1000) : 0),
   );
   const canShout = match.phase === "fighting" && myCorner !== null && !order.isPending;
-  // 合言葉バフの状態（次の一撃1.35倍・再発動まで試合内時間20秒）
+  // 応援フレーズバフの状態（次の一撃1.35倍・再発動まで試合内時間20秒）
   const buffStatusText = (side: Side): string => {
     const f = match[side];
     if (f.buff) return "次の一撃1.35倍！";
@@ -2616,7 +2474,7 @@ export function App() {
   };
   // --- 音声入力 ---
   // マイクを押した瞬間ではなく、認識が実際に始まった時点で
-  // スローモーション開始＋セコンドタイム消費開始。
+  // スローモーション開始＋セコンドタイム消費開始（セコンド指示システムの仕様）。
   const submitVoiceText = (raw: string) => {
     if (!myCorner) return;
     const text = raw.trim();
@@ -2876,14 +2734,18 @@ export function App() {
                   ? "相手セコンドが指示を構えている"
                   : "声か文字が武器だ。短い指示なら何度でも";
 
-  // リング: 斜め上視点ドット絵アリーナ（観客・ちび選手）。
-  // 試合中は両選手ともドットの小さいミニキャラで戦う。登録ちび全身
-  // イラストはロビーVS専用で、リングには出さない。
+  // リング: 現行デザインの斜め上視点ドット絵アリーナ（観客Jolly・ちび選手）。
+  // 試合中は両選手とも描画ドットの小さいミニキャラで戦う。登録済み
+  // コーナーは登録画像から拾った色・特徴を描画ミニキャラに反映し、
+  // 未登録・ゲスト向けJollyは描画ミニキャラのまま。
   const variantFor = (side: Side): ChibiVariant => {
-    const key = corners[side].personalityKey;
-    return key === "partner" || key === "berserker" || key === "calculator"
-      || key === "trickster" || key === "craftsman"
-      ? key
+    const corner = corners[side];
+    // ゲスト向けにJollyとして返ってきたコーナーはJollyの姿で描く
+    if (corner.museName.trim() === "Jolly") return "jolly";
+    return corner.personalityKey === "partner" || corner.personalityKey === "berserker"
+      || corner.personalityKey === "calculator" || corner.personalityKey === "trickster"
+      || corner.personalityKey === "craftsman"
+      ? corner.personalityKey
       : "balanced";
   };
 
@@ -2892,9 +2754,15 @@ export function App() {
     const fighter = match[side];
     const pose = poseFor(side);
     const variant = variantFor(side);
-    // リング内は全員ドットミニキャラ（青／赤はトランクス・グローブの
-    // コーナー色と名前表示で見分ける）。空き・相手待ちは半透明。
+    // リング内は全員描画ドットミニキャラ。登録済みコーナーは登録ちび
+    // 全身（無ければアバター）から色・特徴だけ拾って反映する。
+    // ゲスト向けにJollyとして返ってきたコーナーはサーバー側で
+    // 登録画像が伏せられているうえ、ここでも画像を渡さずJollyの
+    // 姿のままにする。空き・相手待ちは半透明。
     const vacant = corner.mode === "empty" || corner.mode === "waiting";
+    const imageUrl = !vacant && corner.registered && variant !== "jolly"
+      ? corner.chibiUrl ?? corner.avatarUrl
+      : null;
     return {
       name: corner.museName,
       tactic: fighter.tactic,
@@ -2904,6 +2772,7 @@ export function App() {
       buff: fighter.buff,
       ghost: vacant,
       variant,
+      imageUrl,
     };
   };
 
@@ -3025,7 +2894,7 @@ export function App() {
       <button
         type="button"
         aria-pressed={bgmOn}
-        onClick={() => { const v = !bgmOn; setBgmOn(v); saveToggle("battlemuse-bgm", v); if (v) ensureAudio(); }}
+        onClick={() => { const v = !bgmOn; setBgmOn(v); saveToggle("muse-boxing-bgm", v); if (v) ensureAudio(); }}
         className={`arcade-toggle px-2.5 py-1 text-[11px] font-black ${bgmOn ? "arcade-toggle-on" : "text-[var(--dim)]"}`}
       >
         BGM {bgmOn ? "ON" : "OFF"}
@@ -3033,7 +2902,7 @@ export function App() {
       <button
         type="button"
         aria-pressed={ttsOn}
-        onClick={() => { const v = !ttsOn; setTtsOn(v); saveToggle("battlemuse-tts", v); if (!v) { try { window.speechSynthesis.cancel(); } catch { /* noop */ } } }}
+        onClick={() => { const v = !ttsOn; setTtsOn(v); saveToggle("muse-boxing-tts", v); if (!v) { try { window.speechSynthesis.cancel(); } catch { /* noop */ } } }}
         className={`arcade-toggle px-2.5 py-1 text-[11px] font-black ${ttsOn ? "arcade-toggle-on" : "text-[var(--dim)]"}`}
       >
         相棒の声 {ttsOn ? "ON" : "OFF"}
@@ -3041,7 +2910,7 @@ export function App() {
       <button
         type="button"
         aria-pressed={gongOn}
-        onClick={() => { const v = !gongOn; setGongOn(v); saveToggle("battlemuse-gong", v); if (v) ensureAudio(); }}
+        onClick={() => { const v = !gongOn; setGongOn(v); saveToggle("muse-boxing-gong", v); if (v) ensureAudio(); }}
         className={`arcade-toggle px-2.5 py-1 text-[11px] font-black ${gongOn ? "arcade-toggle-on" : "text-[var(--dim)]"}`}
       >
         ゴング {gongOn ? "ON" : "OFF"}
@@ -3072,7 +2941,7 @@ export function App() {
     </div>
   );
 
-  // 相棒の返事ウィンドウ（顔＋名前「返事」）
+  // 相棒の返事ウィンドウ（現行デザイン: 顔＋名前「返事」）
   const mySide: Side = myCorner ?? "blue";
   const replyFace = !corners[mySide].avatarUrl
     ? <ChibiFace variant={variantFor(mySide)} side={mySide} label={`${corners[mySide].museName}の顔`} />
@@ -3390,23 +3259,56 @@ export function App() {
     </div>
   );
 
-  // ホスト側Museの試合後感想（リザルト表示のみ）
-  const partnerImpression = data.partnerImpression ?? null;
-  const impressionCard = partnerImpression ? (
-    <section
-      aria-label={`${corners.blue.museName}の感想`}
-      className="mt-3 rounded-[14px] border-[3px] border-[#f5b93f] bg-[#2b1c0e] px-3.5 py-3 shadow-[0_6px_0_#0d0602]"
-    >
-      <h2 className="text-sm text-[#ffd75e]">{corners.blue.museName}の感想</h2>
-      <p className="mt-1 text-[15px] leading-relaxed text-[#fff8ea]">{partnerImpression.text}</p>
-    </section>
-  ) : null;
-  const impressionPending = isHostBlueRoom && match.phase === "finished"
-    && data.settings.partnerAutoJoin
-    && data.settings.partnerAgentRoomId === data.room.id
-    && data.settings.partnerAgentMatchId === match.matchId
-    && (data.settings.partnerAgentStatus === "active" || data.settings.partnerAgentStatus === "starting")
-    && partnerImpression?.matchId !== match.matchId;
+  // 試合後感想（コーナーごと、リザルト表示のみ）。開いている
+  // 持ち主のコーナーのMuseの感想を先に、相手の感想は相手のものと
+  // 分かる形で併記する。持ち主側のMuseの感想を全員共通にはしない。
+  const impressions = data.impressions ?? { blue: null, red: null };
+  const impressionOrder: Side[] = myCorner ? [myCorner, foeCorner] : ["blue", "red"];
+  const impressionCardFor = (
+    side: Side,
+    imp: { text: string; museName: string | null },
+  ) => {
+    const name = imp.museName ?? corners[side].museName;
+    return (
+      <section
+        key={side}
+        aria-label={`${name}の感想`}
+        data-impression-corner={side}
+        className="mt-3 rounded-[14px] border-[3px] bg-[#2b1c0e] px-3.5 py-3 shadow-[0_6px_0_#0d0602]"
+        style={{ borderColor: side === "blue" ? "#3d7bff" : "#e63b2e" }}
+      >
+        <h2 className="text-sm text-[#ffd75e]">
+          {name}の感想
+          <span className="ml-2 text-[11px] font-bold text-[#cbb28a]">
+            {side === "blue" ? "青コーナー" : "赤コーナー"}
+            {side === myCorner ? "・あなたの相棒" : ""}
+          </span>
+        </h2>
+        <p className="mt-1 text-[15px] leading-relaxed text-[#fff8ea]">{imp.text}</p>
+      </section>
+    );
+  };
+  // リザルト: 今の試合の感想だけ。ロビー: 最新の試合の感想だけ
+  // （コーナーごとに別の試合の感想が混ざらないよう matchId をそろえる）。
+  const resultImpressions = impressionOrder
+    .map((side) => ({ side, imp: impressions[side] }))
+    .filter((x) => x.imp !== null && x.imp.matchId === match.matchId);
+  const latestImpressionMatchId = Math.max(
+    impressions.blue?.matchId ?? 0, impressions.red?.matchId ?? 0,
+  );
+  const lobbyImpressions = impressionOrder
+    .map((side) => ({ side, imp: impressions[side] }))
+    .filter((x) => x.imp !== null && x.imp.matchId === latestImpressionMatchId);
+  const impressionPendingSides = match.phase === "finished"
+    ? impressionOrder.filter((side) => {
+        const corner = corners[side];
+        if (!corner.registered) return false;
+        if (corner.mode !== "connected" && corner.mode !== "owner"
+          && corner.mode !== "ai_standin") return false;
+        if (side === "blue" && isHostBlueRoom && !data.settings.partnerAutoJoin) return false;
+        return impressions[side]?.matchId !== match.matchId;
+      })
+    : [];
 
   const historySection = history.length > 0 ? (
     <section aria-label="過去の試合" className="mt-4">
@@ -3417,9 +3319,14 @@ export function App() {
             <span className="font-black">{h.blueMuse} vs {h.redMuse}</span>
             <span className="ml-2 font-bold text-[#ffd75e]">{h.winnerName} {h.result}勝ち</span>
             <span className="mt-0.5 block text-xs text-[#cbb28a]">{h.decisive} ・ 「{h.quote}」</span>
-            {h.impression && (
+            {h.impressions.blue && (
               <span className="mt-1.5 block text-[13px] leading-relaxed text-[#fff8ea]">
-                <span className="text-[#ffd75e]">{corners.blue.museName}の感想: </span>{h.impression}
+                <span className="text-[#ffd75e]">{h.blueMuse}の感想: </span>{h.impressions.blue}
+              </span>
+            )}
+            {h.impressions.red && (
+              <span className="mt-1.5 block text-[13px] leading-relaxed text-[#fff8ea]">
+                <span className="text-[#ffd75e]">{h.redMuse}の感想: </span>{h.impressions.red}
               </span>
             )}
           </li>
@@ -3440,13 +3347,13 @@ export function App() {
     && (corners[side].mode === "empty" || corners[side].mode === "waiting"
       || corners[side].mode === "ai_standin");
 
-  // --- ロビー（タイトル・VSカード・作戦会議へ・すぐ対戦・観客ノート） ---
+  // --- ロビー（現行デザイン: タイトル・VSカード・作戦会議へ・すぐ対戦・観客ノート） ---
   const lobbyPage = (
     <>
       <section aria-label="ロビー" className="arcade-panel px-3 py-3.5">
         <div className="proto-title">BATTLEMUSE</div>
         <p className="proto-subtitle">声か文字で叫んで、相棒を勝たせよう</p>
-        {/* VS画面: 青／赤の斜め分割に両選手が大きく向き合い、
+        {/* 現行デザインのVS画面: 青／赤の斜め分割に両選手が大きく向き合い、
             中央にVSバッジ。リングの絵は対戦画面だけ。 */}
         <div
           className="relative overflow-hidden rounded-[14px] border-[3px] border-white/55"
@@ -3528,8 +3435,8 @@ export function App() {
               {foeCorner === "blue" ? "青" : "赤"}コーナーは相手待ち
             </p>
             <p className="mt-0.5 text-xs leading-relaxed text-[#e8d5ae]">
-              このスペースを相手に共有して、部屋一覧からこの部屋の{foeCorner === "blue" ? "青" : "赤"}コーナーに入ってもらおう。
-              相手のMuseがMuse名・顔・関係性プロフィールを自分で登録すれば、その姿で戦える。セコンド名と合言葉は、相手が入室時の導入画面で入力するよ。
+              別の参加者が部屋一覧からこの部屋の{foeCorner === "blue" ? "青" : "赤"}コーナーに入ると対戦できるよ。
+              相手のMuseがMuse名・顔・話し方メモを自分で登録すれば、その姿で戦える。セコンド名と応援フレーズは、相手が入室時の導入画面で入力するよ。
               待たずに遊ぶなら下でAI代役も呼べるよ。
             </p>
           </div>
@@ -3560,14 +3467,9 @@ export function App() {
               コーナーを抜ける
             </button>
             <p className="mt-1 text-center text-[11px] leading-relaxed text-[#cbb28a]">
-              片方だけ抜けたら相手待ちに戻る。両コーナーの持ち主が抜けたら部屋は消える（戦績・登録は残る）
+              片方だけ抜けたら相手待ちに戻る。両コーナーのセコンドが抜けたら部屋は消える（戦績・登録は残る）
             </p>
           </>
-        )}
-        {viewer && viewer.present.length > 0 && (
-          <p className="mt-2 text-center text-xs text-[#cbb28a]">
-            リングサイド: {viewer.present.map((pp) => pp.name ?? (pp.owner ? "持ち主" : "相手")).join("、")}
-          </p>
         )}
         <div className="crowdnote">
           <JollyFigure label="観客のJolly" />
@@ -3575,7 +3477,9 @@ export function App() {
         </div>
       </section>
 
-      {match.phase === "lobby" && isHostBlueRoom && impressionCard}
+      {match.phase === "lobby" && lobbyImpressions.map((x) => (
+        x.imp ? impressionCardFor(x.side, x.imp) : null
+      ))}
 
       {myCorner && !corners[myCorner].registered && (
         <section aria-label="コーナー登録待ち" className="arcade-panel mt-3 px-3 py-3.5">
@@ -3583,8 +3487,8 @@ export function App() {
             {myCorner === "blue" ? "青" : "赤"}コーナーは登録待ち
           </h2>
           <p className="mt-1.5 text-center text-[13px] leading-relaxed text-[#e8d5ae]">
-            Muse名・性格・関係性プロフィール・顔は、相棒Muse本人が登録します。
-            セコンド名と合言葉は導入画面であなたが入力してね（下でもセコンド名は変えられる）。登録済みの姿がある場合は、下のボタンで引き継げる。
+            Muse名・性格・話し方メモ・顔は、相棒Muse本人が登録します。
+            セコンド名と応援フレーズは導入画面であなたが入力してね（下でもセコンド名は変えられる）。登録済みの姿がある場合は、下のボタンで引き継げる。
           </p>
           <button
             type="button"
@@ -3670,7 +3574,7 @@ export function App() {
             "声か文字でMuseを勝利に導く",
             "叫ぶ・打つ間は時間が緩み毎秒8消費。満タンで必殺！",
             "回復：的確な指示+12／回避・ガード+5／クリーン+8",
-            "合言葉で次の一撃1.35倍（20秒に1回）",
+            "応援フレーズで次の一撃1.35倍（20秒に1回）",
             "ボディでスタミナ削り。ガス欠5以下は危険。守ると回復",
             "全3R。ダウン10カウント、声か文字でメンタル+。3ダウンでKO",
             "作戦は開始9秒に効く。相手とはゴングで同時公開",
@@ -3729,7 +3633,7 @@ export function App() {
     </section>
   );
 
-  // --- 対戦（HUD・リング・返事・実況・ゲージ・操作・サブ操作・ヒント） ---
+  // --- 対戦（現行デザイン: HUD・リング・返事・実況・ゲージ・操作・サブ操作・ヒント） ---
   const commentaryText = micError
     || (micStarting ? "マイク準備中…"
       : listening ? (interim ? `「${interim}」` : "聞いてる…")
@@ -3807,26 +3711,26 @@ export function App() {
           </button>
         )}
       </div>
-      <p className="mt-1 text-center text-[11px] text-[#e8d5ae]" aria-label="合言葉の状態">
-        🔥合言葉 青:{" "}
+      <p className="mt-1 text-center text-[11px] text-[#e8d5ae]" aria-label="応援フレーズの状態">
+        🔥応援フレーズ 青:{" "}
         <b className={match.blue.buff ? "text-[#ffd75e]" : undefined}>{buffStatusText("blue")}</b>
         {" ・ "}赤:{" "}
         <b className={match.red.buff ? "text-[#ffd75e]" : undefined}>{buffStatusText("red")}</b>
       </p>
       {battleControls}
       {!typing && (
-        <p className="mt-1.5 text-center text-[11px] text-[#b89a6b]">叫ぶ・打つ間は時間が緩む。合言葉は次の一撃1.35倍、再発動まで20秒。ダウンは10カウント、声か文字でメンタル+！</p>
+        <p className="mt-1.5 text-center text-[11px] text-[#b89a6b]">叫ぶ・打つ間は時間が緩む。応援フレーズは次の一撃1.35倍、再発動まで20秒。ダウンは10カウント、声か文字でメンタル+！</p>
       )}
     </>
   );
 
-  // --- リザルト（WIN表示・スタッツ2列・もう一度・ロビーへ） ---
+  // --- リザルト（現行デザイン: WIN表示・スタッツ2列・もう一度・ロビーへ） ---
   const resultWinner: Side | "draw" = match.phase === "finished"
       && (match.winner === "blue" || match.winner === "red" || match.winner === "draw")
     ? match.winner
     : match.blue.hp === match.red.hp ? "draw" : match.blue.hp > match.red.hp ? "blue" : "red";
-  // リザルトのやり取りは持ち主同士の挨拶（owner_chat）。定型のMuse同士
-  // やり取りは出さない。青コーナーのMuse本人の最後のセリフだけ別に残す。
+  // リザルトのやり取りはセコンド同士の挨拶（owner_chat）。定型のMuse同士
+  // やり取りは出さない。持ち主側のMuse本人の最後のセリフだけ別に残す。
   const lastLineOf = (side: Side) => match.phase === "finished"
     ? [...data.logs].reverse().find((l) => l.kind === "postmatch" && l.corner === side) ?? null
     : null;
@@ -3849,14 +3753,21 @@ export function App() {
         {match.phase === "finished" && match.quote && (
           <p className="mb-2.5 text-center text-base text-[#ffd75e]">「{match.quote}」</p>
         )}
-        {isHostBlueRoom && match.phase === "finished" && partnerImpression?.matchId === match.matchId && (
-          <div className="mb-2.5">{impressionCard}</div>
+        {match.phase === "finished" && resultImpressions.length > 0 && (
+          <div className="mb-2.5">
+            {resultImpressions.map((x) => (
+              x.imp ? impressionCardFor(x.side, x.imp) : null
+            ))}
+          </div>
         )}
-        {impressionPending && (
-          <p role="status" className="mb-2.5 text-center text-sm text-[#e8d5ae]">
-            {corners.blue.museName}の感想待ち<span className="waiting-dot">…</span>
+        {impressionPendingSides.map((side) => (
+          <p key={side} role="status" className="mb-2.5 text-center text-sm text-[#e8d5ae]">
+            {corners[side].museName}の感想待ち<span className="waiting-dot">…</span>
+            <span className="block text-[11px] text-[#b89a6b]">
+              本人が送らなければ、内蔵AIが{corners[side].museName}の口調で補うよ
+            </span>
           </p>
-        )}
+        ))}
         {match.phase === "finished" && (
           <div className="relative mb-2.5 flex items-end gap-2 overflow-hidden rounded-[14px] border-[3px] border-[#6b4a26] shadow-[0_6px_0_#0d0602]">
             <div aria-hidden="true" className="absolute inset-0" style={{
@@ -3915,14 +3826,14 @@ export function App() {
           );
         })}
         {match.phase === "finished" && (
-          <section aria-label="持ち主同士の挨拶" className="mt-3 rounded-[14px] border-2 border-[#6b4a26] bg-[#1d1005] px-3 py-3">
-            <h2 className="text-center text-sm text-[#ffd75e]">持ち主同士の挨拶</h2>
+          <section aria-label="セコンド同士の挨拶" className="mt-3 rounded-[14px] border-2 border-[#6b4a26] bg-[#1d1005] px-3 py-3">
+            <h2 className="text-center text-sm text-[#ffd75e]">セコンド同士の挨拶</h2>
             <p className="mt-1 text-center text-[11px] leading-relaxed text-[#cbb28a]">
               {corners[foeCorner].mode === "ai_standin"
                 ? "相手はAIセコンド代役。挨拶すると性格なりに返事するよ"
                 : corners[foeCorner].mode === "connected" || corners[foeCorner].mode === "owner"
-                  ? "相手の持ち主と挨拶や再戦の相談ができるよ"
-                  : "相手持ち主が参加すると挨拶できるよ"}
+                  ? "相手のセコンドと挨拶や再戦の相談ができるよ"
+                  : "相手セコンドが参加すると挨拶できるよ"}
             </p>
             <div
               ref={greetingListRef}
@@ -4034,7 +3945,7 @@ export function App() {
               </form>
             ) : (
               <p className="mt-2.5 text-center text-[12px] text-[#cbb28a]">
-                観戦中。挨拶は両セコンドの持ち主同士で交わせるよ
+                観戦中。挨拶は両セコンド同士で交わせるよ
               </p>
             )}
           </section>
@@ -4071,7 +3982,7 @@ export function App() {
     </>
   );
 
-  // --- 設定・登録内容（登録内容は閲覧のみ） ---
+  // --- 設定・登録内容（現行デザインの画風で。登録内容は閲覧のみ） ---
   const settingsPage = (
     <>
       <div className="proto-title" style={{ fontSize: 24 }}>設定・登録内容</div>
@@ -4083,7 +3994,7 @@ export function App() {
       <section aria-label="内蔵AIセリフの設定" className="arcade-panel mt-3 px-3 py-3.5">
         <h2 className="text-lg text-[#ffd75e]">内蔵AIセリフ</h2>
         <p className="mt-1.5 text-sm leading-relaxed text-[#e8d5ae]">
-          試合中は内蔵AIが{corners.blue.museName}として、状況と持ち主との関係性に即してすぐ喋る。指示への返事も即返す。試合後の最後のセリフと感想は{corners.blue.museName}本人が担当し、間に合わなければ内蔵AIが補う。
+          試合中は内蔵AIが{corners.blue.museName}として、状況と話し方に合わせてすぐ喋る。指示への返事も即返す。試合後の感想は各コーナーのMuse本人が自分の視点で担当し、間に合わなければ内蔵AIがそのコーナーの性格・口調で補う。
         </p>
         <div className="mt-2.5 flex items-center justify-between gap-3">
           <p className="min-w-0 text-sm leading-snug text-[#cbb28a]" role="status">
@@ -4113,7 +4024,7 @@ export function App() {
       <section aria-label="セリフについて" className="arcade-panel mt-3 px-3 py-3.5">
         <h2 className="text-lg text-[#ffd75e]">セリフについて</h2>
         <p className="mt-1.5 text-sm leading-relaxed text-[#e8d5ae]">
-          この部屋では、各選手のセリフはそのMuse本人が送るよ。届くまでは定型の返事でつながる。
+          この部屋では、各選手のセリフはそのMuse本人が送るよ。届くまでは定型の返事でつながる。試合後の感想も各コーナーのMuseが自分の視点で書き、間に合わなければ内蔵AIがそのコーナーの性格・口調で補うよ。
         </p>
       </section>
       )}
@@ -4152,23 +4063,19 @@ export function App() {
           );
         })}
       </section>
-      <section aria-label="相手の招待" className="arcade-panel mt-3 px-3 py-3.5">
-        <h2 className="text-lg text-[#ffd75e]">相手を招く</h2>
+      <section aria-label="対戦相手について" className="arcade-panel mt-3 px-3 py-3.5">
+        <h2 className="text-lg text-[#ffd75e]">対戦相手について</h2>
         <p className="mt-1.5 text-sm leading-relaxed text-[#e8d5ae]">
-          このスペースを相手に共有して、部屋一覧からこの部屋の空きコーナーに入ってもらおう。相手のMuseがMuse名や顔を自分で登録すれば、その姿で戦える。セコンド名と合言葉は、相手が入室時の導入画面で入力するよ。セリフも本人の言葉がそのまま吹き出しに出る。
+          空きコーナーがある部屋では、別の参加者が入ると対戦できるよ。相手のMuseがMuse名や顔を自分で用意すれば、その姿で戦える。セコンド名と応援フレーズは、入室時の導入画面でそれぞれ入力するよ。
         </p>
       </section>
-      <aside aria-label="相手とつながる前の注意" className="mt-3 rounded-[10px] border border-[#6b4a26] px-3.5 py-2.5 text-xs leading-relaxed text-[#cbb28a]">
-        <span className="text-[#fff8ea]">注意: </span>
-        共有範囲は相手ごとに。Metaアカウント名が本名でないか確認して。
-      </aside>
       <button type="button" onClick={() => setView(null)} className="arcade-btn-sub mt-3 block w-full px-2 py-2 text-[15px]">
         ← 戻る
       </button>
     </>
   );
 
-  // --- 実況ログ ---
+  // --- 実況ログ（現行デザインの画風で） ---
   const logPage = (
     <>
       <div className="proto-title" style={{ fontSize: 24 }}>実況ログ</div>
@@ -4235,7 +4142,7 @@ export function App() {
               onSaved={(d) => {
                 apply(d);
                 setIntroRoomId(null);
-                setNotice("セコンド名と合言葉を保存した。ロビーへ！");
+                setNotice("セコンド名と応援フレーズを保存した。ロビーへ！");
                 void queryClient.invalidateQueries({ queryKey: ["rooms"] });
               }}
             />
